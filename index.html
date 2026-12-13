@@ -51,6 +51,9 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 #picked{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
 #picked span{border:1px solid var(--acc);color:var(--acc);border-radius:999px;padding:4px 6px 4px 12px;font-size:14px;display:inline-flex;align-items:center;gap:6px}
 #picked button{min-height:28px;padding:0 8px;border:0;background:transparent;color:var(--acc)}
+#picked .pickhead{flex-basis:100%;font-size:13px;color:var(--mute)}
+#picked span.loading{border-style:dashed;color:var(--mute);padding:4px 12px}
+#picked .clearpicks{border:1px solid var(--line);border-radius:999px;color:var(--mute);min-height:32px;padding:0 12px}
 #suggest{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;max-height:360px;overflow:auto}
 #suggest li{padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--line)}
 #suggest li:last-child{border-bottom:0}
@@ -83,7 +86,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
 
   <div data-panel="lib">
-    <label for="libSearch">Type a song you love <span class="hint">start typing and pick from the list. Changed your mind mid-search? Just pick a new one.</span></label>
+    <label for="libSearch">Songs you love <span class="hint">pick up to 5 from the list as you type. More songs narrow in on one specific vibe.</span></label>
     <input type="search" id="libSearch" placeholder="e.g. Smells Like Teen Spirit Nirvana" autocomplete="off">
     <ul id="suggest" class="hidden" role="listbox"></ul>
     <div id="picked"></div>
@@ -189,6 +192,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=14"></script>
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>

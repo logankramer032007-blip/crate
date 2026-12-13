@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=14", { type: "module" });
+  worker = new Worker("worker.js?v=15", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -444,35 +444,40 @@ $("libSearch").addEventListener("keydown", (e) => {
   }
 });
 $("libSearch").addEventListener("blur", () => setTimeout(() => $("suggest").classList.add("hidden"), 150));
+// Picking a song adds it to your vibe (up to 5); Find blends them all.
+const MAX_PICKS = 5;
+let pickJobs = [];
 function chooseSuggestion(c) {
   $("suggest").classList.add("hidden");
-  pendingChoice = c;
-  $("libSearch").value = `${c.title} — ${c.artist}`;
-  $("find").click();
-}
-let pendingChoice = null;
-
-// Turn a chosen or best-matching song into the pick: listen to it if it's new, then select it.
-async function useSong(c, job) {
-  const existing = songs.get(c.id) || [...songs.values()].find((s) => songKey(s) === songKey(c));
-  let id = existing?.id;
-  if (!id) {
-    status(`Listening to "${c.title}" by ${c.artist}…`);
-    const res = await fetch(c.previewUrl);
-    check(job);
-    if (!res.ok) throw new Error("The preview for that song isn't available. Try another version of it.");
-    const emb = await embedAudio(await res.arrayBuffer());
-    check(job);
-    await saveSong({ ...c, emb });
-    updateStat();
-    id = c.id;
-  }
-  check(job);
-  picked = [id];
-  renderPicked();
   $("libSearch").value = "";
-  $("suggest").classList.add("hidden");
-  status(`Picked "${c.title}" by ${c.artist}. Searching…`);
+  clearTimeout(suggestTimer); suggestSeq++;
+  if (picked.length + pickJobs.length >= MAX_PICKS) return status(`You can blend up to ${MAX_PICKS} songs. Remove one (✕) to add another.`, true);
+  const p = addPick(c).catch((e) => status(e.message, true)).finally(() => { pickJobs = pickJobs.filter((x) => x !== p); renderPicked(); });
+  pickJobs.push(p);
+  renderPicked(c);
+  $("libSearch").focus();
+}
+// Make sure a song is in the library (listening to it if it's new) and return its id.
+async function ensureSong(c, job) {
+  const existing = songs.get(c.id) || [...songs.values()].find((s) => songKey(s) === songKey(c));
+  if (existing) return existing.id;
+  status(`Listening to "${c.title}" by ${c.artist}…`);
+  const res = await fetch(c.previewUrl);
+  check(job);
+  if (!res.ok) throw new Error(`The preview for "${c.title}" isn't available. Try another version of it.`);
+  const emb = await embedAudio(await res.arrayBuffer());
+  check(job);
+  await saveSong({ ...c, emb });
+  updateStat();
+  return c.id;
+}
+async function addPick(c, job) {
+  const id = await ensureSong(c, job);
+  check(job);
+  if (!picked.includes(id)) picked.push(id);
+  renderPicked();
+  const n = picked.length;
+  status(n === 1 ? `Added "${c.title}". Press Find, or add more songs to fine-tune the vibe.` : `${n} songs in your vibe. Press Find, or keep adding (up to ${MAX_PICKS}).`);
   return id;
 }
 async function addFromSearch(query, job) {
@@ -480,11 +485,22 @@ async function addFromSearch(query, job) {
   const results = await searchSongs(query, 1);
   check(job);
   if (!results.length) throw new Error(`Couldn't find "${query}" on Apple Music or Deezer. Check the spelling, or pick from the list as you type.`);
-  return useSong(results[0], job);
+  $("libSearch").value = "";
+  return addPick(results[0], job);
 }
-function renderPicked() {
+function renderPicked(loading) {
   const box = $("picked");
   box.textContent = "";
+  if (picked.length || pickJobs.length) {
+    const lab = document.createElement("div"); lab.className = "pickhead";
+    lab.textContent = `Your vibe (${picked.length}${pickJobs.length ? ` + ${pickJobs.length} loading` : ""} of ${MAX_PICKS})`;
+    box.append(lab);
+  }
+  if (loading) {
+    const chip = document.createElement("span"); chip.className = "loading";
+    chip.textContent = `Listening to ${loading.title}…`;
+    box.append(chip);
+  }
   for (const id of picked) {
     const s = songs.get(id);
     if (!s) continue;
@@ -494,6 +510,11 @@ function renderPicked() {
     x.textContent = "✕"; x.setAttribute("aria-label", `Remove ${s.title}`);
     x.addEventListener("click", () => { picked = picked.filter((p) => p !== id); renderPicked(); });
     chip.append(x); box.append(chip);
+  }
+  if (picked.length > 1) {
+    const clr = document.createElement("button"); clr.className = "clearpicks"; clr.textContent = "Clear all";
+    clr.addEventListener("click", () => { picked = []; renderPicked(); });
+    box.append(clr);
   }
 }
 function setSeedFile(f) { if (f) { seedFile = f; $("fileName").textContent = f.name; } }
@@ -570,7 +591,7 @@ async function deepen(state, job) {
 const DISCOVER_ARTISTS = 10, SONGS_PER_NEW = 2;
 async function discoverFrom(seedArtists, job) {
   const mine = myArtists();
-  for (const artist of seedArtists.slice(0, 3)) {
+  for (const artist of seedArtists.slice(0, MAX_PICKS)) {
     const key = "crate.disc." + norm(artist);
     let done = false;
     try { done = !!localStorage.getItem(key); } catch {}
@@ -631,13 +652,12 @@ $("find").addEventListener("click", async () => {
   try {
     if (tab === "lib") {
       // Text still in the search box means the person wants that song: use it, not an older pick.
+      if (pickJobs.length) { status("Finishing the songs you added…"); await Promise.allSettled(pickJobs); check(job); }
       const typed = $("libSearch").value.trim();
-      const choice = pendingChoice; pendingChoice = null;
-      if (choice) { await useSong(choice, job); check(job); }
-      else if (typed) {
+      if (typed && picked.length < MAX_PICKS) {
         const q = norm(typed);
         const hit = [...songs.values()].find((s) => norm(`${s.title} ${s.artist}`) === q || norm(s.title) === q);
-        if (hit) { picked = [hit.id]; renderPicked(); $("libSearch").value = ""; $("suggest").classList.add("hidden"); }
+        if (hit) { if (!picked.includes(hit.id)) picked.push(hit.id); renderPicked(); $("libSearch").value = ""; }
         else await addFromSearch(typed, job);
         check(job);
       }
@@ -669,7 +689,8 @@ $("find").addEventListener("click", async () => {
     job.shown = true;
     await deepen(state, job);
     const nNew = groups.filter((g) => g.isNew).length;
-    status(nNew === groups.length ? `${groups.length} artists new to you, each with their songs ranked by how much you're likely to like them.` :
+    const blend = tab === "lib" && picked.length > 1 ? `Blending ${picked.length} songs: ` : "";
+    status(nNew === groups.length ? `${blend}${groups.length} artists new to you, each with their songs ranked by how much you're likely to like them.` :
       `${nNew} new artists, plus ${groups.length - nNew} you know because Crate hasn't found enough new ones yet. Searching from more songs grows the pool.`);
   } catch (e) {
     if (findJob !== job) return; // replaced by a newer search; let that one report
@@ -806,7 +827,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=14", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=15", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
