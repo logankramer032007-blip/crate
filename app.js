@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=16", { type: "module" });
+  worker = new Worker("worker.js?v=17", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -524,8 +524,8 @@ drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.ad
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setSeedFile(e.dataTransfer.files[0]); });
 
-/* ---------- results: 5 artists that fit the vibe, each with their songs ranked ---------- */
-const ARTISTS = 5, SONGS_SHOWN = 6, SONGS_TO_HEAR = 8;
+/* ---------- results: 10 artists that fit the vibe, each with their songs ranked ---------- */
+const ARTISTS = 10, SONGS_SHOWN = 6, SONGS_TO_HEAR = 6;
 const primaryArtist = (name) => norm(String(name).split(/,|&| feat\.?| ft\.?| x | with /i)[0]);
 function myArtists() {
   return new Set([...songs.values()].filter((s) => !s.discovered).map((s) => primaryArtist(s.artist)));
@@ -562,7 +562,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = LEVELS[1]) {
     const rest = fresh.filter((g) => !fit.includes(g)).sort((a, b) => (fans[a.key] ?? 9e9) - (fans[b.key] ?? 9e9));
     fresh = [...fit, ...rest.slice(0, shortBy)];
   }
-  // New artists first; only fall back to artists you know if there aren't 5 new ones yet.
+  // New artists first; only fall back to artists you know if there aren't 10 new ones yet.
   const out = fresh.slice(0, ARTISTS);
   for (const g of groups) { if (out.length >= ARTISTS) break; if (!g.isNew) out.push(g); }
   return { groups: out.sort((a, b) => b.score - a.score), scorer, shortBy };
@@ -626,7 +626,7 @@ const fitsLevel = (key, lvl) => lvl.max === Infinity || (key in fans && fans[key
 const fanText = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M fans` : n >= 1e3 ? `${Math.round(n / 1e3)}K fans` : `${n} fans`;
 
 /* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
-const DISCOVER_ARTISTS = 10, SONGS_PER_NEW = 2;
+const DISCOVER_ARTISTS = 15, SONGS_PER_NEW = 2;
 async function discoverFrom(seedArtists, job, lvl = LEVELS[1]) {
   const mine = myArtists();
   for (const artist of seedArtists.slice(0, MAX_PICKS)) {
@@ -885,7 +885,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=16", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=17", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
