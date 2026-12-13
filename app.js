@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=24", { type: "module" });
+  worker = new Worker("worker.js?v=25", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -766,9 +766,10 @@ const mergeTags = (lists) => {
   for (const l of lists) for (const [t, x] of l) m.set(t, (m.get(t) || 0) + x / lists.length);
   return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
 };
+const TAG_CASE = { aor: "AOR", "r&b": "R&B", "uk garage": "UK garage", edm: "EDM", idm: "IDM", "k-pop": "K-pop", "j-pop": "J-pop" };
 const nameTags = (tags, n = 4) => {
   const specific = tags.filter(([t]) => !GENERIC_TAG.has(t)).map(([t]) => t);
-  return (specific.length >= 2 ? specific : tags.map(([t]) => t)).slice(0, n);
+  return (specific.length >= 2 ? specific : tags.map(([t]) => t)).slice(0, n).map((t) => TAG_CASE[t] || t);
 };
 // The other catalog's preview is usually a different part of the song; hearing both keeps a soft intro
 // or a quiet bridge from skewing the read. Deezer also knows the real tempo.
@@ -847,7 +848,7 @@ function composeBreakdown(s, profile, m, tags = []) {
   const genres = nameTags(tags, 4);
   // The measured tempo and volume outrank the AI's guesses where they disagree.
   const slowWords = ["very slow", "slow", "gentle and low-key"], fastWords = ["fast and upbeat", "high-energy", "danceable", "bouncy"];
-  const energy = strongest(profile, "energy", 1, 1, 0.6, m?.bpm >= 120 ? slowWords : m?.bpm && m.bpm < 90 ? fastWords : []);
+  const energy = strongest(profile, "energy", 1, 1, 0.6, m?.bpm >= 120 ? [...slowWords, ...(m.bpm >= 125 ? ["mid-tempo"] : [])] : m?.bpm && m.bpm < 90 ? fastWords : []);
   const vox = strongest(profile, "vocals", 2), inst = strongest(profile, "instruments", 3);
   const prod = strongest(profile, "production", 2, 1, 0.6, m && m.loud < -14 ? ["punchy and loud"] : m && m.loud > -9 ? ["open and spacious", "sparse and minimal"] : []);
   const set = strongest(profile, "setting", 2);
@@ -1084,7 +1085,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   // Same general sound means the same kind of music: check the top candidates' genre tags (and era)
   // against your song's, push matches up, and drop the ones with nothing in common.
   if (desc?.tags?.length && fresh.length) {
-    const top = fresh.slice(0, 26);
+    const top = fresh.slice(0, 18);
     let k = 0;
     for (const g of top) {
       if (!mbCache[g.key]) { k++; status(`Checking what kind of music each match is (${k})…`); }
@@ -1095,7 +1096,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
     const bonus = (g) => (g.genre == null ? 0 : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
     for (const g of top) g.adj = scorer.scale * bonus(g);
     const keep = top.filter((g) => g.genre == null || g.genre >= 0.1);
-    fresh = (keep.length >= ARTISTS ? keep : top).concat(fresh.slice(26)).sort((a, b) => rank(b) - rank(a));
+    fresh = (keep.length >= ARTISTS ? keep : top).concat(fresh.slice(18)).sort((a, b) => rank(b) - rank(a));
   }
   let shortBy = 0;
   if (lvl.max !== Infinity) {
@@ -1626,7 +1627,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=24", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=25", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
