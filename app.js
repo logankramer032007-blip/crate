@@ -1,0 +1,432 @@
+// Crate: sound-based music discovery that runs in the browser.
+const $ = (id) => document.getElementById(id);
+const MODEL_ID = "Xenova/larger_clap_music_and_speech";
+const SR = 48000, CHUNK = 480000; // the model listens to 10-second clips at 48 kHz
+
+/* ---------- small helpers ---------- */
+const norm = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const searchLinks = (s) => {
+  const q = encodeURIComponent(`${s.title} ${s.artist}`);
+  return {
+    apple: s.appleUrl || `https://music.apple.com/us/search?term=${q}`,
+    spotify: `https://open.spotify.com/search/${q}`,
+    soundcloud: `https://soundcloud.com/search/sounds?q=${q}`,
+    youtube: `https://music.youtube.com/search?q=${q}`,
+  };
+};
+const httpsOnly = (u) => (typeof u === "string" && u.startsWith("https://") ? u : "");
+function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+function unit(v) { let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) || 1; return Float32Array.from(v, (x) => x / s); }
+function average(vs) {
+  const out = new Float32Array(vs[0].length);
+  for (const v of vs) for (let i = 0; i < v.length; i++) out[i] += v[i];
+  return unit(out);
+}
+const toB64 = (f32) => { const b = new Uint8Array(f32.buffer.slice(0)); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = (s) => { const bin = atob(s); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return new Float32Array(b.buffer); };
+
+/* ---------- library storage (IndexedDB, with in-memory fallback) ---------- */
+let songs = new Map();
+let dbh = null;
+function openDB() {
+  return new Promise((res) => {
+    try {
+      const r = indexedDB.open("crate", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("songs", { keyPath: "id" });
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    } catch { res(null); }
+  });
+}
+function tx(mode, fn) {
+  if (!dbh) return Promise.resolve();
+  return new Promise((res) => {
+    const t = dbh.transaction("songs", mode);
+    fn(t.objectStore("songs"));
+    t.oncomplete = res; t.onerror = res; t.onabort = res;
+  });
+}
+const saveSong = (s) => { songs.set(s.id, s); return tx("readwrite", (st) => st.put(s)); };
+async function loadAll() {
+  if (!dbh) return;
+  await new Promise((res) => {
+    const r = dbh.transaction("songs").objectStore("songs").getAll();
+    r.onsuccess = () => { for (const s of r.result) songs.set(s.id, s); res(); };
+    r.onerror = res;
+  });
+}
+
+/* ---------- the AI model, in a background worker ---------- */
+let worker = null, nextId = 1;
+const pending = new Map();
+const fileProgress = new Map();
+function getWorker() {
+  if (worker) return worker;
+  worker = new Worker("worker.js", { type: "module" });
+  worker.onmessage = ({ data }) => {
+    if (data.type === "progress") return showProgress(data);
+    const p = pending.get(data.id);
+    if (!p) return;
+    pending.delete(data.id);
+    if (data.type !== "progress") hideProgressSoon();
+    data.ok ? p.resolve(data.embedding) : p.reject(new Error(data.error));
+  };
+  worker.onerror = (e) => { for (const p of pending.values()) p.reject(new Error(e.message || "The AI model failed to start.")); pending.clear(); };
+  return worker;
+}
+function ask(type, payload = {}, transfer = []) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    getWorker().postMessage({ id, type, ...payload }, transfer);
+  });
+}
+function showProgress({ loaded, total, file }) {
+  if (!total) return;
+  fileProgress.set(file, { loaded, total });
+  let l = 0, t = 0;
+  for (const v of fileProgress.values()) { l += v.loaded; t += v.total; }
+  $("modelBar").classList.remove("hidden");
+  $("modelText").textContent = `Downloading the listening model (first time only): ${(l / 1e6).toFixed(0)} of ${(t / 1e6).toFixed(0)} MB`;
+  $("modelFill").style.width = `${Math.min(100, (l / t) * 100).toFixed(1)}%`;
+}
+let hideTimer;
+function hideProgressSoon() { clearTimeout(hideTimer); hideTimer = setTimeout(() => $("modelBar").classList.add("hidden"), 800); }
+
+/* ---------- audio ---------- */
+async function decodeToChunks(arrayBuffer) {
+  const ctx = new OfflineAudioContext(1, 1, SR);
+  const buf = await ctx.decodeAudioData(arrayBuffer);
+  const n = buf.length;
+  const mono = new Float32Array(n);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels;
+  }
+  if (n <= CHUNK) return [mono];
+  // Previews (~30 s): two clips from the middle. Full songs: three clips at 25/50/75%.
+  const centers = n < SR * 40 ? [0.35, 0.65] : [0.25, 0.5, 0.75];
+  return centers.map((c) => {
+    const start = Math.max(0, Math.min(n - CHUNK, Math.round(n * c - CHUNK / 2)));
+    return mono.slice(start, start + CHUNK);
+  });
+}
+async function embedAudio(arrayBuffer) {
+  const chunks = await decodeToChunks(arrayBuffer);
+  return ask("audio", { chunks }, chunks.map((c) => c.buffer));
+}
+
+/* ---------- Apple's public search (JSONP works from any website) ---------- */
+let cb = 0;
+function jsonp(url) {
+  return new Promise((resolve, reject) => {
+    const name = `__crate_cb${cb++}`;
+    const s = document.createElement("script");
+    const timer = setTimeout(() => { cleanup(); reject(new Error("Apple search timed out")); }, 15000);
+    function cleanup() { clearTimeout(timer); delete window[name]; s.remove(); }
+    window[name] = (data) => { cleanup(); resolve(data); };
+    s.onerror = () => { cleanup(); reject(new Error("Apple search is unreachable")); };
+    s.src = `${url}&callback=${name}`;
+    document.head.append(s);
+  });
+}
+async function findArtistSongs(artist, count) {
+  const data = await jsonp(`https://itunes.apple.com/search?entity=song&attribute=artistTerm&limit=200&term=${encodeURIComponent(artist)}`);
+  const results = (data.results || []).filter((r) => r.previewUrl && r.kind === "song");
+  if (!results.length) return [];
+  // Prefer an exact name match; otherwise the most common artist in the results.
+  const want = norm(artist);
+  let pick = results.filter((r) => norm(r.artistName) === want);
+  if (!pick.length) {
+    const counts = {};
+    for (const r of results) counts[r.artistName] = (counts[r.artistName] || 0) + 1;
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+    pick = results.filter((r) => r.artistName === top);
+  }
+  const seen = new Set(), out = [];
+  for (const r of pick) {
+    const k = norm(r.trackName.replace(/\(.*?\)|\[.*?\]/g, ""));
+    if (seen.has(k)) continue; // skip the same song on a different release
+    seen.add(k);
+    out.push(r);
+    if (out.length >= count) break;
+  }
+  return out;
+}
+
+/* ---------- adding songs ---------- */
+let stopFlag = false, adding = false;
+function log(msg, isErr) {
+  const line = document.createElement("div");
+  line.textContent = msg;
+  if (isErr) line.className = "err";
+  $("addLog").append(line);
+  $("addLog").scrollTop = $("addLog").scrollHeight;
+}
+$("addArtists").addEventListener("click", async () => {
+  if (adding) return;
+  const names = $("artists").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (!names.length) return log("Type at least one artist name.", true);
+  adding = true; stopFlag = false;
+  $("addArtists").disabled = true; $("stopAdd").classList.remove("hidden");
+  $("addLog").textContent = "";
+  let added = 0, corsHit = false;
+  try {
+    for (const name of names) {
+      if (stopFlag) break;
+      let list;
+      try { list = await findArtistSongs(name, +$("perArtist").value); }
+      catch (e) { log(`${name}: ${e.message}`, true); continue; }
+      if (!list.length) { log(`${name}: not found on Apple Music`, true); continue; }
+      log(`${list[0].artistName}: listening to ${list.length} songs…`);
+      for (const r of list) {
+        if (stopFlag) break;
+        const id = `am:${r.trackId}`;
+        if (songs.has(id)) continue;
+        try {
+          const res = await fetch(r.previewUrl);
+          if (!res.ok) throw new Error(`preview unavailable (${res.status})`);
+          const emb = await embedAudio(await res.arrayBuffer());
+          await saveSong({
+            id, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
+            artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl,
+            appleUrl: r.trackViewUrl, emb,
+          });
+          added++;
+          updateStat();
+        } catch (e) {
+          if (e instanceof TypeError && !corsHit) {
+            corsHit = true;
+            log("This browser blocked downloading Apple's previews. You can still add your own music files below.", true);
+            stopFlag = true;
+          } else if (!(e instanceof TypeError)) log(`  ${r.trackName}: ${e.message}`, true);
+        }
+      }
+    }
+  } finally {
+    adding = false;
+    $("addArtists").disabled = false; $("stopAdd").classList.add("hidden");
+    log(`Done. Added ${added} song${added === 1 ? "" : "s"}.`);
+  }
+});
+$("stopAdd").addEventListener("click", () => { stopFlag = true; log("Stopping after this song…"); });
+
+$("ownFiles").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  if (!files.length) return;
+  $("addLog").textContent = "";
+  let added = 0;
+  for (const f of files) {
+    const base = f.name.replace(/\.[^.]+$/, "");
+    const parts = base.split(/\s+-\s+/);
+    // "Artist - Title" is the most common file naming pattern
+    const [artist, title] = parts.length > 1 ? [parts[0], parts.slice(1).join(" - ")] : ["Unknown artist", base];
+    const id = `file:${norm(base)}:${f.size}`;
+    if (songs.has(id)) continue;
+    log(`Listening to ${base}…`);
+    try {
+      const emb = await embedAudio(await f.arrayBuffer());
+      await saveSong({ id, source: "file", title, artist, album: "", artwork: "", previewUrl: "", appleUrl: "", emb });
+      added++; updateStat();
+    } catch (err) { log(`  ${base}: couldn't read this file (${err.message})`, true); }
+  }
+  log(`Done. Added ${added} file${added === 1 ? "" : "s"}.`);
+  e.target.value = "";
+});
+
+/* ---------- library tools ---------- */
+function updateStat() {
+  const n = songs.size;
+  const artists = new Set([...songs.values()].map((s) => norm(s.artist))).size;
+  $("libStat").textContent = n ? `${n} song${n === 1 ? "" : "s"} from ${artists} artist${artists === 1 ? "" : "s"}.` : "No songs yet. Add some artists below to get started.";
+}
+$("exportLib").addEventListener("click", () => {
+  const data = { app: "crate", version: 1, model: MODEL_ID, songs: [...songs.values()].map((s) => ({ ...s, emb: toB64(s.emb) })) };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: "library.json" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+});
+async function importData(data) {
+  if (!data || !Array.isArray(data.songs)) throw new Error("That isn't a Crate library file.");
+  if (data.model && data.model !== MODEL_ID) throw new Error("That library was made with a different listening model.");
+  let n = 0;
+  for (const s of data.songs) {
+    if (!s.id || !s.emb || songs.has(s.id)) continue;
+    await saveSong({
+      id: String(s.id), source: s.source === "file" ? "file" : "apple", title: String(s.title || ""), artist: String(s.artist || ""),
+      album: String(s.album || ""), artwork: httpsOnly(s.artwork), previewUrl: httpsOnly(s.previewUrl), appleUrl: httpsOnly(s.appleUrl),
+      emb: fromB64(s.emb),
+    });
+    n++;
+  }
+  return n;
+}
+$("importBtn").addEventListener("click", () => $("importLib").click());
+$("importLib").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $("addLog").textContent = "";
+  try { const n = await importData(JSON.parse(await f.text())); log(`Imported ${n} song${n === 1 ? "" : "s"}.`); updateStat(); }
+  catch (err) { log(err.message, true); }
+  e.target.value = "";
+});
+let clearArmed = false;
+$("clearLib").addEventListener("click", async () => {
+  if (!clearArmed) {
+    clearArmed = true; $("clearLib").textContent = "Click again to clear everything";
+    setTimeout(() => { clearArmed = false; $("clearLib").textContent = "Clear library"; }, 4000);
+    return;
+  }
+  clearArmed = false; $("clearLib").textContent = "Clear library";
+  songs.clear(); picked = []; renderPicked();
+  await tx("readwrite", (st) => st.clear());
+  updateStat();
+});
+
+/* ---------- picking seed songs ---------- */
+let tab = "lib", picked = [], seedFile = null;
+document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
+  $("newArtists").parentElement.classList.toggle("hidden", tab !== "lib");
+}));
+$("libSearch").addEventListener("input", () => {
+  const q = norm($("libSearch").value);
+  const ul = $("suggest");
+  ul.textContent = "";
+  if (!q) return ul.classList.add("hidden");
+  const hits = [...songs.values()].filter((s) => norm(`${s.title} ${s.artist}`).includes(q) && !picked.includes(s.id)).slice(0, 8);
+  if (!hits.length) {
+    const li = document.createElement("li");
+    li.textContent = songs.size ? "No match in your library. Add that artist below first." : "Your library is empty. Add some artists below first.";
+    li.style.cursor = "default"; ul.append(li);
+  }
+  for (const s of hits) {
+    const li = document.createElement("li");
+    li.tabIndex = 0;
+    li.textContent = `${s.title} — ${s.artist}`;
+    const choose = () => { picked.push(s.id); renderPicked(); $("libSearch").value = ""; ul.classList.add("hidden"); $("libSearch").focus(); };
+    li.addEventListener("click", choose);
+    li.addEventListener("keydown", (e) => { if (e.key === "Enter") choose(); });
+    ul.append(li);
+  }
+  ul.classList.remove("hidden");
+});
+function renderPicked() {
+  const box = $("picked");
+  box.textContent = "";
+  for (const id of picked) {
+    const s = songs.get(id);
+    if (!s) continue;
+    const chip = document.createElement("span");
+    chip.textContent = `${s.title} — ${s.artist}`;
+    const x = document.createElement("button");
+    x.textContent = "✕"; x.setAttribute("aria-label", `Remove ${s.title}`);
+    x.addEventListener("click", () => { picked = picked.filter((p) => p !== id); renderPicked(); });
+    chip.append(x); box.append(chip);
+  }
+}
+function setSeedFile(f) { if (f) { seedFile = f; $("fileName").textContent = f.name; } }
+$("seedFile").addEventListener("change", (e) => setSeedFile(e.target.files[0]));
+const drop = $("fileDrop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setSeedFile(e.dataTransfer.files[0]); });
+
+/* ---------- searching ---------- */
+const status = (m, err) => { $("findStatus").textContent = m; $("findStatus").classList.toggle("err", !!err); };
+let finding = false;
+$("find").addEventListener("click", async () => {
+  if (finding) return;
+  if (!songs.size) return status("Your library is empty. Add some artists below first.", true);
+  let target, exclude = new Set(), excludeArtists = new Set();
+  finding = true; $("find").disabled = true;
+  try {
+    if (tab === "lib") {
+      if (!picked.length) throw new Error("Pick at least one song from your library.");
+      target = average(picked.map((id) => songs.get(id).emb));
+      picked.forEach((id) => exclude.add(id));
+      if ($("newArtists").checked) picked.forEach((id) => excludeArtists.add(norm(songs.get(id).artist)));
+    } else if (tab === "file") {
+      if (!seedFile) throw new Error("Choose a song file first.");
+      status("Listening to your file…");
+      target = await embedAudio(await seedFile.arrayBuffer());
+    } else {
+      const text = $("desc").value.trim();
+      if (!text) throw new Error("Describe the sound you're after.");
+      status("Reading your description…");
+      target = await ask("text", { text });
+    }
+    const ranked = [...songs.values()]
+      .filter((s) => !exclude.has(s.id) && !excludeArtists.has(norm(s.artist)))
+      .map((s) => ({ s, score: dot(target, s.emb) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, +$("howMany").value);
+    renderResults(ranked, tab === "text");
+    status(ranked.length ? `${ranked.length} closest matches in your library of ${songs.size}.` : "No other songs to compare yet. Add more artists below.", !ranked.length);
+  } catch (e) {
+    status(e.message, true);
+  } finally { finding = false; $("find").disabled = false; }
+});
+
+let audioEl = null, playingBtn = null;
+function renderResults(list, isText) {
+  const ol = $("resultList");
+  ol.textContent = "";
+  $("results").classList.toggle("hidden", !list.length);
+  const scores = list.map((x) => x.score);
+  const hi = Math.max(...scores), lo = Math.min(...scores);
+  for (const { s, score } of list) {
+    const li = document.createElement("li"); li.className = "song";
+    let art;
+    if (s.artwork) { art = document.createElement("img"); art.src = s.artwork; art.alt = ""; art.loading = "lazy"; }
+    else { art = document.createElement("div"); art.textContent = "♪"; }
+    art.className = "art";
+    const info = document.createElement("div"); info.className = "info";
+    const t = document.createElement("div"); t.className = "t"; t.textContent = s.title;
+    const a = document.createElement("div"); a.className = "a"; a.textContent = s.artist + (s.album ? ` · ${s.album}` : "");
+    const m = document.createElement("div"); m.className = "match";
+    // Show a relative closeness label rather than raw numbers, which mean little to people.
+    const rel = hi === lo ? 1 : (score - lo) / (hi - lo);
+    m.textContent = isText ? (rel > 0.66 ? "Strong match" : rel > 0.33 ? "Good match" : "Loose match") : (rel > 0.66 ? "Sounds very close" : rel > 0.33 ? "Sounds close" : "Same neighborhood");
+    const links = document.createElement("div"); links.className = "links";
+    const L = searchLinks(s);
+    [["apple", "Apple Music"], ["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube Music"]].forEach(([k, label], i) => {
+      const el = document.createElement("a"); el.href = L[k]; el.target = "_blank"; el.rel = "noopener"; el.textContent = label;
+      if (i === 0) el.className = "first";
+      links.append(el);
+    });
+    info.append(t, a, m, links);
+    li.append(art, info);
+    if (s.previewUrl) {
+      const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${s.title}`);
+      b.addEventListener("click", () => togglePlay(s.previewUrl, b));
+      li.append(b);
+    }
+    ol.append(li);
+  }
+}
+function togglePlay(url, btn) {
+  if (audioEl && playingBtn === btn && !audioEl.paused) { audioEl.pause(); btn.textContent = "▶"; return; }
+  if (audioEl) audioEl.pause();
+  if (playingBtn) playingBtn.textContent = "▶";
+  audioEl = new Audio(url); playingBtn = btn;
+  audioEl.play().then(() => (btn.textContent = "❚❚")).catch(() => (btn.textContent = "▶"));
+  audioEl.onended = () => (btn.textContent = "▶");
+}
+
+/* ---------- start ---------- */
+(async () => {
+  dbh = await openDB();
+  await loadAll();
+  if (!songs.size) {
+    // A library.json placed next to the page gives every visitor a ready-made library.
+    try {
+      const res = await fetch("library.json", { cache: "no-cache" });
+      if (res.ok) await importData(await res.json());
+    } catch {}
+  }
+  updateStat();
+})();

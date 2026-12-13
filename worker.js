@@ -1,0 +1,73 @@
+// Runs the CLAP model off the main thread so the page stays smooth.
+// Messages in:  {id, type:"load"} | {id, type:"audio", chunks:[Float32Array 480000 @48kHz]} | {id, type:"text", text}
+// Messages out: {id, ok:true, embedding:Float32Array} | {id, ok:false, error} | {type:"progress", loaded, total, file}
+import {
+  AutoProcessor,
+  AutoTokenizer,
+  ClapAudioModelWithProjection,
+  ClapTextModelWithProjection,
+  env,
+} from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+
+const MODEL = "Xenova/larger_clap_music_and_speech";
+env.allowLocalModels = false;
+
+let processor, audioModel, tokenizer, textModel;
+
+const progress_callback = (p) => {
+  if (p.status === "progress") self.postMessage({ type: "progress", loaded: p.loaded, total: p.total, file: p.file });
+};
+
+async function loadAudio() {
+  if (!audioModel) {
+    processor = await AutoProcessor.from_pretrained(MODEL);
+    // We always pass exactly 10 s of audio, so trimming never kicks in.
+    processor.feature_extractor.config.truncation = "rand_trunc";
+    processor.feature_extractor.config.padding = "repeatpad";
+    audioModel = await ClapAudioModelWithProjection.from_pretrained(MODEL, { dtype: "q8", progress_callback });
+  }
+}
+
+async function loadText() {
+  if (!textModel) {
+    tokenizer = await AutoTokenizer.from_pretrained(MODEL);
+    textModel = await ClapTextModelWithProjection.from_pretrained(MODEL, { dtype: "q8", progress_callback });
+  }
+}
+
+function normalize(v) {
+  let s = 0;
+  for (const x of v) s += x * x;
+  s = Math.sqrt(s) || 1;
+  return Float32Array.from(v, (x) => x / s);
+}
+
+self.onmessage = async ({ data }) => {
+  const { id, type } = data;
+  try {
+    if (type === "load") {
+      await loadAudio();
+      return self.postMessage({ id, ok: true });
+    }
+    if (type === "audio") {
+      await loadAudio();
+      let sum = null;
+      for (const chunk of data.chunks) {
+        const inputs = await processor(chunk);
+        const { audio_embeds } = await audioModel(inputs);
+        const v = normalize(audio_embeds.data);
+        sum = sum ? sum.map((x, i) => x + v[i]) : v;
+      }
+      return self.postMessage({ id, ok: true, embedding: normalize(sum) });
+    }
+    if (type === "text") {
+      await loadText();
+      const inputs = tokenizer([data.text], { padding: true, truncation: true });
+      const { text_embeds } = await textModel(inputs);
+      return self.postMessage({ id, ok: true, embedding: normalize(text_embeds.data) });
+    }
+    throw new Error("Unknown request " + type);
+  } catch (err) {
+    self.postMessage({ id, ok: false, error: String(err?.message || err) });
+  }
+};

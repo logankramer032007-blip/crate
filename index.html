@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crate</title>
+<meta name="description" content="Find songs that sound like the songs you love. Crate listens to the music itself, right in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#120f1c;--panel:#1c1829;--line:#2f2a42;--ink:#efecf7;--mute:#a49fba;--acc:#c9b6ff;--hot:#ff7d8e;--ok:#8fe0b6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Syne,Inter,sans-serif;line-height:1.05;margin:0}
+button,input,select,textarea{font:inherit;font-size:16px}
+button{cursor:pointer;border-radius:10px;min-height:44px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px}
+button.main{background:var(--acc);color:#1a1330;border:0;font-weight:700}
+button:disabled{opacity:.55;cursor:wait}
+input[type=text],input[type=search],textarea,select{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.wrap{max-width:900px;margin:0 auto;padding:0 18px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:18px}
+.hint{color:var(--mute);font-size:14px}
+.hidden{display:none!important}
+label{display:block;font-weight:600;margin:0 0 6px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:40px 0 20px}
+header h1{font-size:clamp(40px,8vw,56px);color:var(--acc)}
+header p{color:var(--mute);margin:8px 0 0;max-width:600px}
+#modelBar{margin-top:14px;font-size:14px;color:var(--mute)}
+#modelBar .track{height:6px;background:var(--line);border-radius:6px;margin-top:6px;overflow:hidden;max-width:420px}
+#modelBar .fill{height:100%;width:0;background:var(--acc)}
+</style>
+<header class="wrap">
+  <h1>Crate</h1>
+  <p>Find songs that sound like the songs you love. Crate listens to the music itself, right here in your browser, and compares it to every song in your library.</p>
+  <div id="modelBar" class="hidden"><span id="modelText"></span><div class="track"><div class="fill" id="modelFill"></div></div></div>
+</header>
+
+<style>
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.tabs button[aria-selected=true]{border-color:var(--acc);color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.row>*{flex:1 1 200px}
+.row>.fit{flex:0 0 auto}
+#picked{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+#picked span{border:1px solid var(--acc);color:var(--acc);border-radius:999px;padding:4px 6px 4px 12px;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+#picked button{min-height:28px;padding:0 8px;border:0;background:transparent;color:var(--acc)}
+#suggest{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;max-height:240px;overflow:auto}
+#suggest li{padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--line)}
+#suggest li:last-child{border-bottom:0}
+#suggest li:hover,#suggest li:focus{background:var(--bg)}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:28px;text-align:center;color:var(--mute)}
+.drop.over{border-color:var(--acc);color:var(--acc)}
+.opts{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:center;color:var(--mute);font-size:15px}
+.opts label{display:inline-flex;gap:8px;align-items:center;font-weight:400;margin:0}
+.opts select{width:auto}
+#findStatus{color:var(--mute);margin:12px 0 0;min-height:1.4em}
+.err{color:var(--hot)!important}
+</style>
+<main class="wrap">
+<section class="box" aria-label="Find songs">
+  <h2 style="font-size:24px;margin-bottom:14px">Find songs that sound like…</h2>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="lib">A song in your library</button>
+    <button role="tab" aria-selected="false" data-tab="file">A song file</button>
+    <button role="tab" aria-selected="false" data-tab="text">A description</button>
+  </div>
+
+  <div data-panel="lib">
+    <label for="libSearch">Search your library <span class="hint">pick one or more songs</span></label>
+    <input type="search" id="libSearch" placeholder="Type a song or artist" autocomplete="off">
+    <ul id="suggest" class="hidden"></ul>
+    <div id="picked"></div>
+  </div>
+
+  <div data-panel="file" class="hidden">
+    <div class="drop" id="fileDrop">Drop a song file here, or <label for="seedFile" style="display:inline;color:var(--acc);cursor:pointer;text-decoration:underline">choose one</label>
+      <input type="file" id="seedFile" accept="audio/*" class="hidden">
+      <div id="fileName" class="hint" style="margin-top:6px"></div>
+    </div>
+  </div>
+
+  <div data-panel="text" class="hidden">
+    <label for="desc">Describe the sound</label>
+    <input type="text" id="desc" placeholder="e.g. whispery female vocals, sparse reverb-soaked keys, late at night">
+  </div>
+
+  <div class="opts">
+    <label><input type="checkbox" id="newArtists" checked> Only artists I didn't pick</label>
+    <label>Show <select id="howMany"><option>10</option><option selected>20</option><option>40</option></select></label>
+  </div>
+  <button class="main" id="find" style="width:100%;margin-top:16px">Find similar songs</button>
+  <p id="findStatus" role="status"></p>
+</section>
+
+<style>
+#results h2{font-size:26px;margin:6px 0 12px}
+#resultList{list-style:none;margin:0;padding:0}
+.song{display:flex;gap:14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.art{width:64px;height:64px;border-radius:8px;object-fit:cover;background:var(--line);flex:none;display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:24px}
+.info{flex:1}
+.info .t{font-weight:600}
+.info .a{color:var(--mute);font-size:15px}
+.match{font-size:13px;color:var(--ok)}
+.links{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;font-size:14px}
+.links a{color:var(--mute)}
+.links a.first{color:var(--acc);font-weight:600}
+.play{flex:none;width:44px;padding:0;font-size:16px}
+</style>
+<section id="results" class="hidden">
+  <h2>Sounds like it</h2>
+  <ol id="resultList"></ol>
+</section>
+
+<style>
+#library h2{font-size:24px;margin-bottom:6px}
+.stat{font-size:15px;color:var(--mute);margin:0 0 16px}
+#addLog{font-size:14px;color:var(--mute);margin:10px 0 0;max-height:160px;overflow:auto;white-space:pre-line}
+.libtools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.sep{border:0;border-top:1px solid var(--line);margin:20px 0}
+.foot{color:var(--mute);font-size:13px;margin:6px 0 40px}
+</style>
+<section class="box" id="library">
+  <h2>Your library</h2>
+  <p class="stat" id="libStat">No songs yet. Add some artists below to get started.</p>
+
+  <label for="artists">Add artists <span class="hint">one per line; Crate listens to a 30-second preview of each of their songs</span></label>
+  <textarea id="artists" rows="4" placeholder="anjeli&#10;Clara La San&#10;American Football&#10;Pinegrove"></textarea>
+  <div class="row" style="margin-top:10px">
+    <div><label for="perArtist">Songs per artist</label><select id="perArtist"><option>5</option><option selected>10</option><option>25</option><option>50</option></select></div>
+    <button class="main fit" id="addArtists">Add to library</button>
+    <button class="fit hidden" id="stopAdd">Stop</button>
+  </div>
+  <div id="addLog" role="log"></div>
+
+  <hr class="sep">
+  <label for="ownFiles">Or add your own music files <span class="hint">MP3, M4A, WAV; titles come from the file names</span></label>
+  <input type="file" id="ownFiles" accept="audio/*" multiple>
+
+  <div class="libtools">
+    <button id="exportLib">Download library file</button>
+    <button id="importBtn" type="button">Import library file</button>
+    <input type="file" id="importLib" accept=".json,application/json" class="hidden" aria-label="Import library file">
+    <button id="clearLib">Clear library</button>
+  </div>
+  <p class="hint" style="margin:12px 0 0">Your library is saved in this browser. To give every visitor the same library, download the library file and put it next to this page as <b>library.json</b>.</p>
+</section>
+<p class="foot wrap" style="padding:0">Previews and song info come from Apple's public search. Spotify and SoundCloud links open a search for the song.</p>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
