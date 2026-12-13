@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=11", { type: "module" });
+  worker = new Worker("worker.js?v=12", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -154,28 +154,92 @@ function jsonp(url) {
     document.head.append(s);
   });
 }
+// One shape for songs from either catalog.
+const fromApple = (r) => ({
+  id: `am:${r.trackId}`, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
+  artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl || "", appleUrl: r.trackViewUrl || "",
+});
+const fromDeezer = (t) => ({
+  id: `dz:${t.id}`, source: "deezer", title: t.title, artist: t.artist?.name || "", album: t.album?.title || "",
+  artwork: t.album?.cover_medium || "", previewUrl: t.preview || "", appleUrl: "",
+});
+const songKey = (c) => norm(c.title.replace(/\(.*?\)|\[.*?\]/g, "")) + "|" + norm(c.artist.split(/,|&| feat\.?| x /i)[0]);
+const appleSongs = (term, limit) =>
+  jsonp(`https://itunes.apple.com/search?entity=song&limit=${limit}&term=${encodeURIComponent(term)}`)
+    .then((d) => (d.results || []).filter((r) => r.kind === "song" && r.previewUrl).map(fromApple)).catch(() => []);
+const deezerSongs = (q, limit) =>
+  jsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=${limit}&output=jsonp`)
+    .then((d) => (d.data || []).filter((t) => t.preview).map(fromDeezer)).catch(() => []);
+
+// Search both catalogs at once, merge, drop duplicates, and rank by how well each matches what was typed.
+function editDistance(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+async function searchSongs(query, limit = 8) {
+  const words = norm(query).split(" ").filter((w) => w && w !== "by");
+  const clean = words.join(" ");
+  const [a, d] = await Promise.all([appleSongs(clean, 12), deezerSongs(clean, 12)]);
+  const seen = new Map();
+  const near = (w, list) => w.length >= 3 && list.some((x) => Math.abs(x.length - w.length) <= 1 && editDistance(w, x) <= 1);
+  const rate = (c, i, n, weight) => {
+    const hay = norm(`${c.title} ${c.artist}`);
+    const tw = norm(c.title).split(" "), aw = norm(c.artist).split(" ");
+    let score = 0;
+    for (const w of words) {
+      if (tw.includes(w) || aw.includes(w)) score += 3;
+      else if (near(w, tw) || near(w, aw)) score += 2; // forgive a one-letter typo ("leo" -> "Lelo")
+      else if (hay.includes(w)) score += 1;
+    }
+    return score + weight * (1 - i / n); // each catalog's own popularity order, Deezer's weighted higher
+  };
+  const add = (c, score) => {
+    const k = songKey(c);
+    const prev = seen.get(k);
+    if (prev) { prev.score = Math.max(prev.score, score) + 0.5; return; } // in both catalogs: likely the well-known one
+    seen.set(k, { c, score });
+  };
+  d.forEach((c, i) => add(c, rate(c, i, d.length, 1.5)));
+  a.forEach((c, i) => add(c, rate(c, i, a.length, 0.5)));
+  return [...seen.values()].sort((x, y) => y.score - x.score).slice(0, limit).map((x) => x.c);
+}
+
 async function findArtistSongs(artist, count) {
-  const data = await jsonp(`https://itunes.apple.com/search?entity=song&attribute=artistTerm&limit=200&term=${encodeURIComponent(artist)}`);
-  const results = (data.results || []).filter((r) => r.previewUrl && r.kind === "song");
-  if (!results.length) return [];
-  // Prefer an exact name match; otherwise the most common artist in the results.
   const want = norm(artist);
-  let pick = results.filter((r) => norm(r.artistName) === want);
-  if (!pick.length) {
-    const counts = {};
-    for (const r of results) counts[r.artistName] = (counts[r.artistName] || 0) + 1;
-    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
-    pick = results.filter((r) => r.artistName === top);
-  }
-  const seen = new Set(), out = [];
-  for (const r of pick) {
-    const k = norm(r.trackName.replace(/\(.*?\)|\[.*?\]/g, ""));
-    if (seen.has(k)) continue; // skip the same song on a different release
-    seen.add(k);
-    out.push(r);
-    if (out.length >= count) break;
-  }
-  return out;
+  const pickSongs = (list) => {
+    const seen = new Set(), out = [];
+    for (const c of list) {
+      const k = norm(c.title.replace(/\(.*?\)|\[.*?\]/g, ""));
+      if (seen.has(k)) continue; // skip the same song on a different release
+      seen.add(k); out.push(c);
+      if (out.length >= count) break;
+    }
+    return out;
+  };
+  const apple = await jsonp(`https://itunes.apple.com/search?entity=song&attribute=artistTerm&limit=200&term=${encodeURIComponent(artist)}`)
+    .then((d) => (d.results || []).filter((r) => r.previewUrl && r.kind === "song").map(fromApple)).catch(() => []);
+  const exact = apple.filter((c) => norm(c.artist) === want);
+  if (exact.length) return pickSongs(exact);
+  // Not on Apple under that name: try Deezer's catalog.
+  try {
+    const found = await jsonp(`https://api.deezer.com/search/artist?q=${encodeURIComponent(artist)}&limit=5&output=jsonp`);
+    const hits = found.data || [];
+    const hit = hits.find((x) => norm(x.name) === want) || (!apple.length ? hits[0] : null);
+    if (hit) {
+      const top = await jsonp(`https://api.deezer.com/artist/${hit.id}/top?limit=${Math.max(10, count * 2)}&output=jsonp`);
+      const list = (top.data || []).filter((t) => t.preview).map(fromDeezer);
+      if (list.length) return pickSongs(list);
+    }
+  } catch {}
+  if (!apple.length) return [];
+  const counts = {};
+  for (const c of apple) counts[c.artist] = (counts[c.artist] || 0) + 1;
+  const topName = Object.entries(counts).sort((x, y) => y[1] - x[1])[0][0];
+  return pickSongs(apple.filter((c) => c.artist === topName));
 }
 
 /* ---------- adding songs ---------- */
@@ -201,21 +265,16 @@ $("addArtists").addEventListener("click", async () => {
       let list;
       try { list = await findArtistSongs(name, +$("perArtist").value); }
       catch (e) { log(`${name}: ${e.message}`, true); continue; }
-      if (!list.length) { log(`${name}: not found on Apple Music`, true); continue; }
-      log(`${list[0].artistName}: listening to ${list.length} songs…`);
+      if (!list.length) { log(`${name}: not found on Apple Music or Deezer`, true); continue; }
+      log(`${list[0].artist}: listening to ${list.length} songs…`);
       for (const r of list) {
         if (stopFlag) break;
-        const id = `am:${r.trackId}`;
-        if (songs.has(id)) continue;
+        if (songs.has(r.id)) continue;
         try {
           const res = await fetch(r.previewUrl);
           if (!res.ok) throw new Error(`preview unavailable (${res.status})`);
           const emb = await embedAudio(await res.arrayBuffer());
-          await saveSong({
-            id, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
-            artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl,
-            appleUrl: r.trackViewUrl, emb,
-          });
+          await saveSong({ ...r, emb });
           added++;
           updateStat();
         } catch (e) {
@@ -224,7 +283,7 @@ $("addArtists").addEventListener("click", async () => {
             corsHit = true;
             log("This browser blocked downloading Apple's previews. You can still add your own music files below.", true);
             stopFlag = true;
-          } else if (!(e instanceof TypeError)) log(`  ${r.trackName}: ${e.message}`, true);
+          } else if (!(e instanceof TypeError)) log(`  ${r.title}: ${e.message}`, true);
         }
       }
     }
@@ -284,7 +343,7 @@ async function importData(data) {
   for (const s of data.songs) {
     if (!s.id || !s.emb || songs.has(s.id)) continue;
     await saveSong({
-      id: String(s.id), source: s.source === "file" ? "file" : "apple", title: String(s.title || ""), artist: String(s.artist || ""),
+      id: String(s.id), source: ["file", "deezer"].includes(s.source) ? s.source : "apple", title: String(s.title || ""), artist: String(s.artist || ""),
       album: String(s.album || ""), artwork: httpsOnly(s.artwork), previewUrl: httpsOnly(s.previewUrl), appleUrl: httpsOnly(s.appleUrl),
       discovered: !!s.discovered, emb: fromB64(s.emb),
     });
@@ -322,68 +381,106 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click
   document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
   document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
 }));
-$("libSearch").addEventListener("input", () => {
-  const q = norm($("libSearch").value);
+// Live predictions as you type: your library first, then Apple Music + Deezer.
+let suggestSeq = 0, suggestTimer = null, suggestItems = [], suggestIndex = -1;
+function suggestRow(c, label) {
+  const li = document.createElement("li");
+  li.setAttribute("role", "option");
+  const img = document.createElement(c.artwork ? "img" : "div");
+  img.className = "sart";
+  if (c.artwork) { img.src = c.artwork; img.alt = ""; } else img.textContent = "♪";
+  const txt = document.createElement("div"); txt.className = "stxt";
+  const t = document.createElement("div"); t.className = "st"; t.textContent = c.title;
+  const a = document.createElement("div"); a.className = "sa"; a.textContent = c.artist;
+  txt.append(t, a);
+  const tag = document.createElement("span"); tag.className = "ssrc"; tag.textContent = label;
+  li.append(img, txt, tag);
+  li.addEventListener("mousedown", (e) => { e.preventDefault(); chooseSuggestion(c); });
+  return li;
+}
+function drawSuggestions(lib, online, loading) {
   const ul = $("suggest");
   ul.textContent = "";
-  if (!q) return ul.classList.add("hidden");
-  const hits = [...songs.values()].filter((s) => norm(`${s.title} ${s.artist}`).includes(q) && !picked.includes(s.id)).slice(0, 7);
-  // Always offer to fetch any song from Apple Music, not just ones already in the library.
-  const raw = $("libSearch").value.trim();
-  const web = document.createElement("li");
-  web.tabIndex = 0;
-  web.textContent = `Find "${raw}" on Apple Music and listen to it`;
-  web.style.color = "var(--acc)";
-  const goWeb = () => {
-    ul.classList.add("hidden");
-    addFromApple(raw).then(() => $("find").click()).catch((err) => status(err.message, true));
-  };
-  web.addEventListener("click", goWeb);
-  web.addEventListener("keydown", (e) => { if (e.key === "Enter") goWeb(); });
-  for (const s of hits) {
-    const li = document.createElement("li");
-    li.tabIndex = 0;
-    li.textContent = `${s.title} — ${s.artist}`;
-    const choose = () => { picked.push(s.id); renderPicked(); $("libSearch").value = ""; ul.classList.add("hidden"); $("libSearch").focus(); };
-    li.addEventListener("click", choose);
-    li.addEventListener("keydown", (e) => { if (e.key === "Enter") choose(); });
-    ul.append(li);
+  suggestItems = []; suggestIndex = -1;
+  const libKeys = new Set(lib.map(songKey));
+  for (const s of lib) { ul.append(suggestRow(s, "In your library")); suggestItems.push(s); }
+  for (const c of online) {
+    if (libKeys.has(songKey(c))) continue;
+    ul.append(suggestRow(c, c.source === "apple" ? "Apple Music" : "Deezer")); suggestItems.push(c);
   }
-  ul.append(web);
-  ul.classList.remove("hidden");
+  if (loading) { const li = document.createElement("li"); li.className = "shint"; li.textContent = "Searching Apple Music and Deezer…"; ul.append(li); }
+  else if (!suggestItems.length) { const li = document.createElement("li"); li.className = "shint"; li.textContent = "No songs found. Check the spelling, or try just the song title."; ul.append(li); }
+  ul.classList.toggle("hidden", !ul.children.length);
+}
+function highlight(i) {
+  const rows = [...$("suggest").querySelectorAll("li[role=option]")];
+  if (!rows.length) return;
+  suggestIndex = (i + rows.length) % rows.length;
+  rows.forEach((r, k) => r.classList.toggle("on", k === suggestIndex));
+  rows[suggestIndex].scrollIntoView({ block: "nearest" });
+}
+$("libSearch").addEventListener("input", () => {
+  const raw = $("libSearch").value.trim();
+  const q = norm(raw);
+  clearTimeout(suggestTimer);
+  const seq = ++suggestSeq;
+  if (q.length < 2) { $("suggest").classList.add("hidden"); suggestItems = []; return; }
+  const lib = [...songs.values()].filter((s) => q.split(" ").every((w) => norm(`${s.title} ${s.artist}`).includes(w))).slice(0, 3);
+  drawSuggestions(lib, [], true);
+  suggestTimer = setTimeout(async () => {
+    const online = await searchSongs(raw, 8);
+    if (seq === suggestSeq) drawSuggestions(lib, online, false);
+  }, 250);
 });
 $("libSearch").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { e.preventDefault(); $("find").click(); }
+  const open = !$("suggest").classList.contains("hidden") && suggestItems.length;
+  if (e.key === "ArrowDown" && open) { e.preventDefault(); highlight(suggestIndex + 1); }
+  else if (e.key === "ArrowUp" && open) { e.preventDefault(); highlight(suggestIndex - 1); }
+  else if (e.key === "Escape") { $("suggest").classList.add("hidden"); }
+  else if (e.key === "Enter") {
+    e.preventDefault();
+    if (open && suggestIndex >= 0) chooseSuggestion(suggestItems[suggestIndex]);
+    else $("find").click();
+  }
 });
+$("libSearch").addEventListener("blur", () => setTimeout(() => $("suggest").classList.add("hidden"), 150));
+function chooseSuggestion(c) {
+  $("suggest").classList.add("hidden");
+  pendingChoice = c;
+  $("libSearch").value = `${c.title} — ${c.artist}`;
+  $("find").click();
+}
+let pendingChoice = null;
 
-// Look up any song on Apple Music, listen to its preview, add it to the library and pick it.
-async function addFromApple(query, job) {
-  status(`Looking up "${query}" on Apple Music…`);
-  const data = await jsonp(`https://itunes.apple.com/search?entity=song&limit=10&term=${encodeURIComponent(query)}`);
-  check(job);
-  const r = (data.results || []).find((x) => x.previewUrl && x.kind === "song");
-  if (!r) throw new Error(`Couldn't find "${query}" on Apple Music. Try adding the artist name.`);
-  const id = `am:${r.trackId}`;
-  if (!songs.has(id)) {
-    status(`Listening to "${r.trackName}" by ${r.artistName}…`);
-    const res = await fetch(r.previewUrl);
+// Turn a chosen or best-matching song into the pick: listen to it if it's new, then select it.
+async function useSong(c, job) {
+  const existing = songs.get(c.id) || [...songs.values()].find((s) => songKey(s) === songKey(c));
+  let id = existing?.id;
+  if (!id) {
+    status(`Listening to "${c.title}" by ${c.artist}…`);
+    const res = await fetch(c.previewUrl);
     check(job);
-    if (!res.ok) throw new Error("Apple's preview for that song isn't available.");
+    if (!res.ok) throw new Error("The preview for that song isn't available. Try another version of it.");
     const emb = await embedAudio(await res.arrayBuffer());
     check(job);
-    await saveSong({
-      id, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
-      artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl, appleUrl: r.trackViewUrl, emb,
-    });
+    await saveSong({ ...c, emb });
     updateStat();
+    id = c.id;
   }
   check(job);
   picked = [id];
   renderPicked();
   $("libSearch").value = "";
   $("suggest").classList.add("hidden");
-  status(`Picked "${r.trackName}" by ${r.artistName}. Searching…`);
+  status(`Picked "${c.title}" by ${c.artist}. Searching…`);
   return id;
+}
+async function addFromSearch(query, job) {
+  status(`Looking up "${query}" on Apple Music and Deezer…`);
+  const results = await searchSongs(query, 1);
+  check(job);
+  if (!results.length) throw new Error(`Couldn't find "${query}" on Apple Music or Deezer. Check the spelling, or pick from the list as you type.`);
+  return useSong(results[0], job);
 }
 function renderPicked() {
   const box = $("picked");
@@ -460,16 +557,12 @@ async function discoverFrom(seedArtists, job) {
         const list = await findArtistSongs(name, SONGS_PER_NEW);
         for (const r of list) {
           check(job);
-          const id = `am:${r.trackId}`;
-          if (songs.has(id)) continue;
+          if (songs.has(r.id)) continue;
           const res = await fetch(r.previewUrl);
           check(job);
           if (!res.ok) continue;
           const emb = await embedAudio(await res.arrayBuffer());
-          await saveSong({
-            id, source: "apple", discovered: true, title: r.trackName, artist: r.artistName, album: r.collectionName || "",
-            artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl, appleUrl: r.trackViewUrl, emb,
-          });
+          await saveSong({ ...r, discovered: true, emb });
         }
         updateStat();
       } catch (e) { if (isCancel(e)) throw e; }
@@ -497,11 +590,13 @@ $("find").addEventListener("click", async () => {
     if (tab === "lib") {
       // Text still in the search box means the person wants that song: use it, not an older pick.
       const typed = $("libSearch").value.trim();
-      if (typed) {
+      const choice = pendingChoice; pendingChoice = null;
+      if (choice) { await useSong(choice, job); check(job); }
+      else if (typed) {
         const q = norm(typed);
         const hit = [...songs.values()].find((s) => norm(`${s.title} ${s.artist}`) === q || norm(s.title) === q);
         if (hit) { picked = [hit.id]; renderPicked(); $("libSearch").value = ""; $("suggest").classList.add("hidden"); }
-        else await addFromApple(typed, job);
+        else await addFromSearch(typed, job);
         check(job);
       }
       if (!picked.length) throw new Error("Type a song (and artist) to search from.");
@@ -641,7 +736,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=11", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=12", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
