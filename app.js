@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=7", { type: "module" });
+  worker = new Worker("worker.js?v=8", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -237,8 +237,9 @@ $("ownFiles").addEventListener("change", async (e) => {
 /* ---------- library tools ---------- */
 function updateStat() {
   const n = songs.size;
-  const artists = new Set([...songs.values()].map((s) => norm(s.artist))).size;
-  $("libStat").textContent = n ? `${n} song${n === 1 ? "" : "s"} from ${artists} artist${artists === 1 ? "" : "s"}.` : "No songs yet. Add some artists below to get started.";
+  const mine = myArtists().size;
+  const found = new Set([...songs.values()].filter((s) => s.discovered).map((s) => norm(s.artist))).size;
+  $("libStat").textContent = n ? `${n} song${n === 1 ? "" : "s"}: ${mine} artist${mine === 1 ? "" : "s"} you listen to${found ? `, plus ${found} new artist${found === 1 ? "" : "s"} Crate discovered` : ""}.` : "No songs yet. Add some artists below to get started.";
 }
 $("exportLib").addEventListener("click", () => {
   const data = { app: "crate", version: 1, model: MODEL_ID, songs: [...songs.values()].map((s) => ({ ...s, emb: toB64(s.emb) })) };
@@ -256,7 +257,7 @@ async function importData(data) {
     await saveSong({
       id: String(s.id), source: s.source === "file" ? "file" : "apple", title: String(s.title || ""), artist: String(s.artist || ""),
       album: String(s.album || ""), artwork: httpsOnly(s.artwork), previewUrl: httpsOnly(s.previewUrl), appleUrl: httpsOnly(s.appleUrl),
-      emb: fromB64(s.emb),
+      discovered: !!s.discovered, emb: fromB64(s.emb),
     });
     n++;
   }
@@ -290,7 +291,6 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click
   tab = b.dataset.tab;
   document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
   document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
-  $("newArtists").parentElement.classList.toggle("hidden", tab !== "lib");
 }));
 $("libSearch").addEventListener("input", () => {
   const q = norm($("libSearch").value);
@@ -372,12 +372,79 @@ drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.ad
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setSeedFile(e.dataTransfer.files[0]); });
 
+/* ---------- results: 3 from artists you know, 7 new, max 2 songs per artist ---------- */
+const KNOWN_COUNT = 3, NEW_COUNT = 7, PER_ARTIST = 2;
+function myArtists() {
+  return new Set([...songs.values()].filter((s) => !s.discovered).map((s) => norm(s.artist)));
+}
+function pickResults(target, exclude) {
+  const mine = myArtists();
+  const scored = [...songs.values()].filter((s) => !exclude.has(s.id))
+    .map((s) => ({ s, score: dot(target, s.emb), isNew: !mine.has(norm(s.artist)) }))
+    .sort((a, b) => b.score - a.score);
+  const perArtist = new Map(), known = [], fresh = [];
+  for (const x of scored) {
+    const a = norm(x.s.artist);
+    if ((perArtist.get(a) || 0) >= PER_ARTIST) continue;
+    const bucket = x.isNew ? fresh : known, cap = x.isNew ? NEW_COUNT : KNOWN_COUNT;
+    if (bucket.length >= cap) continue;
+    bucket.push(x);
+    perArtist.set(a, (perArtist.get(a) || 0) + 1);
+  }
+  return [...known, ...fresh].sort((a, b) => b.score - a.score);
+}
+
+/* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
+const DISCOVER_ARTISTS = 10, SONGS_PER_NEW = 2;
+async function discoverFrom(seedArtists) {
+  const mine = myArtists();
+  for (const artist of seedArtists.slice(0, 3)) {
+    const key = "crate.disc." + norm(artist);
+    let done = false;
+    try { done = !!localStorage.getItem(key); } catch {}
+    if (done) continue;
+    let related = [];
+    try {
+      status(`Finding artists related to ${artist}…`);
+      const found = await jsonp(`https://api.deezer.com/search/artist?q=${encodeURIComponent(artist)}&limit=5&output=jsonp`);
+      const list = found.data || [];
+      const hit = list.find((a) => norm(a.name) === norm(artist)) || list[0];
+      if (!hit) continue;
+      const rel = await jsonp(`https://api.deezer.com/artist/${hit.id}/related?limit=40&output=jsonp`);
+      related = (rel.data || []).map((a) => a.name).filter((n) => !mine.has(norm(n)));
+    } catch { continue; } // discovery is a bonus; never block the search on it
+    const have = new Set([...songs.values()].map((s) => norm(s.artist)));
+    const todo = related.filter((n) => !have.has(norm(n))).slice(0, DISCOVER_ARTISTS);
+    let k = 0;
+    for (const name of todo) {
+      k++;
+      status(`Discovering new artists like ${artist}: listening to ${name} (${k} of ${todo.length})…`);
+      try {
+        const list = await findArtistSongs(name, SONGS_PER_NEW);
+        for (const r of list) {
+          const id = `am:${r.trackId}`;
+          if (songs.has(id)) continue;
+          const res = await fetch(r.previewUrl);
+          if (!res.ok) continue;
+          const emb = await embedAudio(await res.arrayBuffer());
+          await saveSong({
+            id, source: "apple", discovered: true, title: r.trackName, artist: r.artistName, album: r.collectionName || "",
+            artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl, appleUrl: r.trackViewUrl, emb,
+          });
+        }
+        updateStat();
+      } catch {}
+    }
+    try { localStorage.setItem(key, String(Date.now())); } catch {}
+  }
+}
+
 /* ---------- searching ---------- */
 const status = (m, err) => { $("findStatus").textContent = m; $("findStatus").classList.toggle("err", !!err); };
 let finding = false;
 $("find").addEventListener("click", async () => {
   if (finding) return;
-  let target, exclude = new Set(), excludeArtists = new Set();
+  let target, exclude = new Set();
   finding = true; $("find").disabled = true;
   try {
     if (tab === "lib") {
@@ -393,7 +460,7 @@ $("find").addEventListener("click", async () => {
       if (songs.size < 2) throw new Error("Add some artists to your library below so there are songs to compare with.");
       target = average(picked.map((id) => songs.get(id).emb));
       picked.forEach((id) => exclude.add(id));
-      if ($("newArtists").checked) picked.forEach((id) => excludeArtists.add(norm(songs.get(id).artist)));
+      await discoverFrom([...new Set(picked.map((id) => songs.get(id).artist))]);
     } else if (!songs.size) {
       throw new Error("Your library is empty. Add some artists below first.");
     } else if (tab === "file") {
@@ -406,14 +473,12 @@ $("find").addEventListener("click", async () => {
       status("Reading your description…");
       target = await ask("text", { text });
     }
-    const ranked = [...songs.values()]
-      .filter((s) => !exclude.has(s.id) && !excludeArtists.has(norm(s.artist)))
-      .map((s) => ({ s, score: dot(target, s.emb) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, +$("howMany").value);
+    const ranked = pickResults(target, exclude);
     lastSearch = { target, ranked, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
     renderResults(ranked, tab === "text");
-    status(ranked.length ? `${ranked.length} closest matches in your library of ${songs.size}.` : "No other songs to compare yet. Add more artists below.", !ranked.length);
+    const nNew = ranked.filter((x) => x.isNew).length, nKnown = ranked.length - nNew;
+    status(!ranked.length ? "No other songs to compare yet. Add more artists below." :
+      `${nKnown} from artists you listen to, ${nNew} from new artists.` + (nNew < NEW_COUNT ? ` Crate couldn't find ${NEW_COUNT - nNew} more new artists yet; searching from more songs will grow the pool.` : ""), !ranked.length);
   } catch (e) {
     status(e.message, true);
   } finally { finding = false; $("find").disabled = false; }
@@ -441,7 +506,8 @@ function renderResults(list, isText) {
     const m = document.createElement("div"); m.className = "match";
     // Show a relative closeness label rather than raw numbers, which mean little to people.
     const rel = hi === lo ? 1 : (score - lo) / (hi - lo);
-    m.textContent = isText ? (rel > 0.66 ? "Strong match" : rel > 0.33 ? "Good match" : "Loose match") : (rel > 0.66 ? "Sounds very close" : rel > 0.33 ? "Sounds close" : "Same neighborhood");
+    const close = isText ? (rel > 0.66 ? "Strong match" : rel > 0.33 ? "Good match" : "Loose match") : (rel > 0.66 ? "Sounds very close" : rel > 0.33 ? "Sounds close" : "Same neighborhood");
+    m.textContent = `${list.find((x) => x.s === s)?.isNew ? "New artist for you" : "An artist you listen to"} · ${close}`;
     const links = document.createElement("div"); links.className = "links";
     const L = searchLinks(s);
     [["apple", "Apple Music"], ["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube Music"]].forEach(([k, label], i) => {
@@ -514,7 +580,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=7", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=8", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
