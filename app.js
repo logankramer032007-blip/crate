@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=8", { type: "module" });
+  worker = new Worker("worker.js?v=9", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -87,11 +87,22 @@ function showProgress({ loaded, total, file }) {
   let l = 0, t = 0;
   for (const v of fileProgress.values()) { l += v.loaded; t += v.total; }
   $("modelBar").classList.remove("hidden");
-  $("modelText").textContent = `Downloading AI models (first time only, then saved on this device): ${(l / 1e6).toFixed(0)} of ${(t / 1e6).toFixed(0)} MB`;
+  $("modelText").textContent = `Loading the AI (downloads once, then it's saved on this device): ${(l / 1e6).toFixed(0)} of ${(t / 1e6).toFixed(0)} MB`;
   $("modelFill").style.width = `${Math.min(100, (l / t) * 100).toFixed(1)}%`;
 }
 let hideTimer;
 function hideProgressSoon() { clearTimeout(hideTimer); hideTimer = setTimeout(() => $("modelBar").classList.add("hidden"), 800); }
+
+// Start the listening AI as soon as the page opens, so the first click isn't a silent 20-30 second wait.
+let warm = null;
+function warmUp() {
+  if (!warm) {
+    $("modelBar").classList.remove("hidden");
+    $("modelText").textContent = "Getting the listening AI ready…";
+    warm = ask("load").then(() => { $("modelBar").classList.add("hidden"); }).catch(() => { $("modelText").textContent = "The listening AI couldn't start in this browser. Try Chrome or Edge."; });
+  }
+  return warm;
+}
 
 /* ---------- audio ---------- */
 async function decodeToChunks(arrayBuffer) {
@@ -112,6 +123,7 @@ async function decodeToChunks(arrayBuffer) {
   });
 }
 async function embedAudio(arrayBuffer) {
+  await warmUp();
   const chunks = await decodeToChunks(arrayBuffer);
   return ask("audio", { chunks }, chunks.map((c) => c.buffer));
 }
@@ -281,6 +293,7 @@ $("clearLib").addEventListener("click", async () => {
   }
   clearArmed = false; $("clearLib").textContent = "Clear library";
   songs.clear(); picked = []; renderPicked();
+  try { Object.keys(localStorage).filter((k) => k.startsWith("crate.disc.")).forEach((k) => localStorage.removeItem(k)); } catch {}
   await tx("readwrite", (st) => st.clear());
   updateStat();
 });
@@ -580,7 +593,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=8", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=9", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -652,4 +665,5 @@ $("explain").addEventListener("click", async () => {
     } catch {}
   }
   updateStat();
+  setTimeout(warmUp, 500);
 })();
