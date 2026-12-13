@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=13", { type: "module" });
+  worker = new Worker("worker.js?v=14", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -503,31 +503,67 @@ drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.ad
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setSeedFile(e.dataTransfer.files[0]); });
 
-/* ---------- results: 3 from artists you know, 7 new, max 2 songs per artist ---------- */
-const TOTAL = 10, PER_ARTIST = 2;
+/* ---------- results: 5 artists that fit the vibe, each with their songs ranked ---------- */
+const ARTISTS = 5, SONGS_SHOWN = 6, SONGS_TO_HEAR = 8;
+const primaryArtist = (name) => norm(String(name).split(/,|&| feat\.?| ft\.?| x | with /i)[0]);
 function myArtists() {
-  return new Set([...songs.values()].filter((s) => !s.discovered).map((s) => norm(s.artist)));
+  return new Set([...songs.values()].filter((s) => !s.discovered).map((s) => primaryArtist(s.artist)));
 }
-function pickResults(target, exclude) {
-  // All new artists if possible; only top up with artists you know when there aren't enough new ones yet.
-  const mine = myArtists();
-  const scored = [...songs.values()].filter((s) => !exclude.has(s.id))
-    .map((s) => ({ s, score: dot(target, s.emb), isNew: !mine.has(norm(s.artist)) }))
+// "Will they like it?" = mostly how close it sounds to the song given, plus a little of the person's overall taste.
+function makeScorer(target, exclude) {
+  const mineSongs = [...songs.values()].filter((s) => !s.discovered && !exclude.has(s.id));
+  const taste = mineSongs.length ? average(mineSongs.map((s) => s.emb)) : null;
+  return (s) => { const sim = dot(target, s.emb); return { sim, score: taste ? 0.8 * sim + 0.2 * dot(taste, s.emb) : sim }; };
+}
+function groupFor(key, scorer, exclude) {
+  const list = [...songs.values()].filter((s) => !exclude.has(s.id) && primaryArtist(s.artist) === key)
+    .map((s) => ({ s, ...scorer(s) })).sort((a, b) => b.score - a.score);
+  if (!list.length) return null;
+  const names = {};
+  list.forEach((x) => (names[x.s.artist.split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim()] = (names[x.s.artist.split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim()] || 0) + 1));
+  const name = Object.entries(names).sort((a, b) => b[1] - a[1])[0][0];
+  const top = list.slice(0, 2);
+  return { key, name, songs: list.slice(0, SONGS_SHOWN), score: top.reduce((a, x) => a + x.score, 0) / top.length };
+}
+function pickArtists(target, exclude, seedKeys) {
+  const mine = myArtists(), scorer = makeScorer(target, exclude);
+  const keys = [...new Set([...songs.values()].filter((s) => !exclude.has(s.id)).map((s) => primaryArtist(s.artist)))]
+    .filter((k) => k && !seedKeys.has(k));
+  const groups = keys.map((k) => groupFor(k, scorer, exclude)).filter(Boolean).map((g) => ({ ...g, isNew: !mine.has(g.key) }))
     .sort((a, b) => b.score - a.score);
-  const perArtist = new Map(), out = [];
-  const take = (onlyNew) => {
-    for (const x of scored) {
-      if (out.length >= TOTAL) return;
-      if (onlyNew !== x.isNew || out.includes(x)) continue;
-      const a = norm(x.s.artist);
-      if ((perArtist.get(a) || 0) >= PER_ARTIST) continue;
-      out.push(x);
-      perArtist.set(a, (perArtist.get(a) || 0) + 1);
+  // New artists first; only fall back to artists you know if there aren't 5 new ones yet.
+  const out = groups.filter((g) => g.isNew).slice(0, ARTISTS);
+  for (const g of groups) { if (out.length >= ARTISTS) break; if (!g.isNew) out.push(g); }
+  return { groups: out.sort((a, b) => b.score - a.score), scorer };
+}
+// Listen to more songs by each chosen artist, re-ranking their lists as new songs come in.
+async function deepen(state, job) {
+  const { groups, scorer, exclude } = state;
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    if (g.songs.length >= SONGS_SHOWN) continue;
+    check(job);
+    status(`Listening to more songs by ${g.name} (${i + 1} of ${groups.length})… Cancel to stop here.`);
+    let list = [];
+    try { list = await findArtistSongs(g.name, SONGS_TO_HEAR); } catch {}
+    check(job);
+    for (const r of list) {
+      check(job);
+      if (songs.has(r.id) || primaryArtist(r.artist) !== g.key) continue;
+      try {
+        const res = await fetch(r.previewUrl);
+        check(job);
+        if (!res.ok) continue;
+        const emb = await embedAudio(await res.arrayBuffer());
+        check(job);
+        await saveSong({ ...r, discovered: g.isNew, emb });
+      } catch (e) { if (isCancel(e)) throw e; }
     }
-  };
-  take(true);
-  take(false);
-  return out.sort((a, b) => b.score - a.score);
+    const fresh = groupFor(g.key, scorer, exclude);
+    if (fresh) Object.assign(g, { songs: fresh.songs, score: fresh.score });
+    renderResults(state);
+    updateStat();
+  }
 }
 
 /* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
@@ -591,6 +627,7 @@ $("find").addEventListener("click", async () => {
   let target, exclude = new Set();
   const job = (findJob = { cancelled: false });
   finding = true; $("cancelFind").classList.remove("hidden");
+  clearTimeout(suggestTimer); suggestSeq++; $("suggest").classList.add("hidden"); // drop any late suggestions
   try {
     if (tab === "lib") {
       // Text still in the search box means the person wants that song: use it, not an older pick.
@@ -623,16 +660,21 @@ $("find").addEventListener("click", async () => {
       target = await ask("text", { text });
       check(job);
     }
-    const ranked = pickResults(target, exclude);
-    lastSearch = { target, ranked, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
-    renderResults(ranked, tab === "text");
-    const nNew = ranked.filter((x) => x.isNew).length, nKnown = ranked.length - nNew;
-    status(!ranked.length ? "No other songs to compare yet. Add more artists below." :
-      nKnown === 0 ? `${nNew} songs, all from artists new to you.` :
-      `${nNew} from new artists, plus ${nKnown} from artists you know because Crate hasn't found enough new ones yet. Searching from more songs grows the pool.`, !ranked.length);
+    const seedKeys = new Set(tab === "lib" ? picked.map((id) => primaryArtist(songs.get(id).artist)) : []);
+    const { groups, scorer } = pickArtists(target, exclude, seedKeys);
+    const state = { groups, scorer, exclude, isText: tab === "text" };
+    lastSearch = { target, state, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
+    renderResults(state);
+    if (!groups.length) throw new Error("No other artists to compare yet. Add more artists below.");
+    job.shown = true;
+    await deepen(state, job);
+    const nNew = groups.filter((g) => g.isNew).length;
+    status(nNew === groups.length ? `${groups.length} artists new to you, each with their songs ranked by how much you're likely to like them.` :
+      `${nNew} new artists, plus ${groups.length - nNew} you know because Crate hasn't found enough new ones yet. Searching from more songs grows the pool.`);
   } catch (e) {
     if (findJob !== job) return; // replaced by a newer search; let that one report
-    if (isCancel(e) || job.cancelled) status("Search cancelled. Type a different song whenever you're ready.");
+    if ((isCancel(e) || job.cancelled) && job.shown) status("Stopped. Showing the songs Crate has listened to so far.");
+    else if (isCancel(e) || job.cancelled) status("Search cancelled. Type a different song whenever you're ready.");
     else status(e.message, true);
   } finally {
     if (findJob === job) { finding = false; $("cancelFind").classList.add("hidden"); }
@@ -647,46 +689,68 @@ $("cancelFind").addEventListener("click", () => {
 });
 
 let audioEl = null, playingBtn = null, lastSearch = null;
-function renderResults(list, isText) {
+function linkRow(L, cls) {
+  const links = document.createElement("div"); links.className = cls;
+  [["apple", "Apple Music"], ["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube Music"]].forEach(([k, label], i) => {
+    const el = document.createElement("a"); el.href = L[k]; el.target = "_blank"; el.rel = "noopener"; el.textContent = label;
+    if (i === 0) el.className = "first";
+    links.append(el);
+  });
+  return links;
+}
+function artistLinks(name) {
+  const q = encodeURIComponent(name);
+  return { apple: `https://music.apple.com/us/search?term=${q}`, spotify: `https://open.spotify.com/search/${q}`, soundcloud: `https://soundcloud.com/search/people?q=${q}`, youtube: `https://music.youtube.com/search?q=${q}` };
+}
+function renderResults(state) {
   const ol = $("resultList");
+  const keepWhy = [...ol.querySelectorAll(".acard")].map((c) => [c.dataset.key, c.querySelector(".why").textContent]);
   ol.textContent = "";
-  $("explainSummary").textContent = "";
-  $("explainSummary").classList.add("hidden");
-  $("explainStatus").textContent = "";
-  $("results").classList.toggle("hidden", !list.length);
-  const scores = list.map((x) => x.score);
-  const hi = Math.max(...scores), lo = Math.min(...scores);
-  for (const { s, score } of list) {
-    const li = document.createElement("li"); li.className = "song";
+  const groups = state.groups;
+  $("results").classList.toggle("hidden", !groups.length);
+  if (!keepWhy.length) { $("explainSummary").textContent = ""; $("explainSummary").classList.add("hidden"); $("explainStatus").textContent = ""; }
+  const ghi = Math.max(...groups.map((g) => g.score)), glo = Math.min(...groups.map((g) => g.score));
+  groups.forEach((g, gi) => {
+    const li = document.createElement("li"); li.className = "acard"; li.dataset.key = g.key;
+    const head = document.createElement("div"); head.className = "ahead";
+    const cover = g.songs.find((x) => x.s.artwork)?.s.artwork;
     let art;
-    if (s.artwork) { art = document.createElement("img"); art.src = s.artwork; art.alt = ""; art.loading = "lazy"; }
+    if (cover) { art = document.createElement("img"); art.src = cover; art.alt = ""; art.loading = "lazy"; }
     else { art = document.createElement("div"); art.textContent = "♪"; }
     art.className = "art";
     const info = document.createElement("div"); info.className = "info";
-    const t = document.createElement("div"); t.className = "t"; t.textContent = s.title;
-    const a = document.createElement("div"); a.className = "a"; a.textContent = s.artist + (s.album ? ` · ${s.album}` : "");
+    const n = document.createElement("div"); n.className = "arank"; n.textContent = `#${gi + 1}`;
+    const h = document.createElement("h3"); h.className = "aname"; h.textContent = g.name;
     const m = document.createElement("div"); m.className = "match";
-    // Show a relative closeness label rather than raw numbers, which mean little to people.
-    const rel = hi === lo ? 1 : (score - lo) / (hi - lo);
-    const close = isText ? (rel > 0.66 ? "Strong match" : rel > 0.33 ? "Good match" : "Loose match") : (rel > 0.66 ? "Sounds very close" : rel > 0.33 ? "Sounds close" : "Same neighborhood");
-    m.textContent = `${list.find((x) => x.s === s)?.isNew ? "New artist for you" : "An artist you listen to"} · ${close}`;
-    const links = document.createElement("div"); links.className = "links";
-    const L = searchLinks(s);
-    [["apple", "Apple Music"], ["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube Music"]].forEach(([k, label], i) => {
-      const el = document.createElement("a"); el.href = L[k]; el.target = "_blank"; el.rel = "noopener"; el.textContent = label;
-      if (i === 0) el.className = "first";
-      links.append(el);
+    const rel = ghi === glo ? 1 : (g.score - glo) / (ghi - glo);
+    m.textContent = `${g.isNew ? "New artist for you" : "An artist you know"} · ${rel > 0.66 ? "Fits the vibe closely" : rel > 0.33 ? "Fits the vibe" : "Same neighborhood"}`;
+    const why = document.createElement("p"); why.className = "why";
+    const kept = keepWhy.find(([k]) => k === g.key);
+    if (kept && kept[1]) why.textContent = kept[1]; else why.classList.add("hidden");
+    info.append(n, h, m, why, linkRow(artistLinks(g.name), "links"));
+    head.append(art, info);
+    const list = document.createElement("ol"); list.className = "slist";
+    const hi = g.songs[0]?.score ?? 0, lo = g.songs.at(-1)?.score ?? 0;
+    g.songs.forEach((x, si) => {
+      const row = document.createElement("li"); row.className = "srow";
+      const num = document.createElement("span"); num.className = "snum"; num.textContent = si + 1;
+      const txt = document.createElement("div"); txt.className = "stxt";
+      const t = document.createElement("div"); t.className = "t"; t.textContent = x.s.title;
+      const r2 = hi === lo ? 1 : (x.score - lo) / (hi - lo);
+      const sub = document.createElement("div"); sub.className = "a";
+      sub.textContent = si === 0 ? "Best pick for you" : r2 > 0.5 ? "Strong pick" : "Worth a listen";
+      txt.append(t, sub, linkRow(searchLinks(x.s), "links small"));
+      row.append(num, txt);
+      if (x.s.previewUrl) {
+        const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${x.s.title}`);
+        b.addEventListener("click", () => togglePlay(x.s.previewUrl, b));
+        row.append(b);
+      }
+      list.append(row);
     });
-    const why = document.createElement("p"); why.className = "why hidden";
-    info.append(t, a, m, why, links);
-    li.append(art, info);
-    if (s.previewUrl) {
-      const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${s.title}`);
-      b.addEventListener("click", () => togglePlay(s.previewUrl, b));
-      li.append(b);
-    }
+    li.append(head, list);
     ol.append(li);
-  }
+  });
 }
 function togglePlay(url, btn) {
   if (audioEl && playingBtn === btn && !audioEl.paused) { audioEl.pause(); btn.textContent = "▶"; return; }
@@ -742,7 +806,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=13", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=14", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -781,10 +845,10 @@ $("explain").addEventListener("click", async () => {
     const stats = libraryStats(vecs);
     const seedProf = traitProfile(vecs, stats, lastSearch.target);
     const seedTraits = topTags(seedProf, 5).map((x) => TAGS[x.i]);
-    const items = lastSearch.ranked.slice(0, 12).map(({ s }, n) => ({ n: n + 1, s, traits: sharedTraits(seedProf, traitProfile(vecs, stats, s.emb)) }));
+    const items = lastSearch.state.groups.map((g, n) => ({ n: n + 1, s: g.songs[0].s, traits: sharedTraits(seedProf, traitProfile(vecs, stats, g.songs[0].s.emb)) }));
 
     // Always show the plain version first, so there's something useful even without the writer.
-    const cards = [...document.querySelectorAll("#resultList .song")];
+    const cards = [...document.querySelectorAll("#resultList .acard")];
     items.forEach((it, k) => { const w = cards[k]?.querySelector(".why"); if (w) { w.textContent = templateReason(it.traits); w.classList.remove("hidden"); } });
     const sum = $("explainSummary");
     sum.textContent = `What stands out in your pick: ${seedTraits.slice(0, 3).join(", ")}.`;
@@ -792,7 +856,7 @@ $("explain").addEventListener("click", async () => {
 
     const hasGPU = !!navigator.gpu;
     st.textContent = hasGPU ? "Loading the writing model (about 500 MB the first time, then it's saved)…" : "This browser can't run the writing model quickly, so it uses a smaller one. This can take a minute.";
-    const lines = items.slice(0, 6).map((it) => `- "${it.s.title}" by ${it.s.artist}: ${it.traits.join(", ") || "similar overall sound"}`).join("\n");
+    const lines = items.map((it) => `- ${it.s.artist} (e.g. "${it.s.title}"): ${it.traits.join(", ") || "similar overall sound"}`).join("\n");
     const messages = [
       { role: "system", content: "You describe music for a discovery app in plain, vivid language. Use ONLY the sound traits you are given. Never state facts about artists, lyrics, history, popularity, or release dates. No hype words like 'amazing' or 'perfect'." },
       { role: "user", content: `The listener started from ${lastSearch.seedLabel}. Its strongest sound traits: ${seedTraits.join(", ")}.\n\nThe closest matches and the traits they share with it:\n${lines}\n\nIn ONE sentence of under 30 words, describe the sound that ties these songs to the listener's pick. Write only the sentence.\n/no_think` },
