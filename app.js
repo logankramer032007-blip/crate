@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=12", { type: "module" });
+  worker = new Worker("worker.js?v=13", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -504,25 +504,30 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setSeedFile(e.dataTransfer.files[0]); });
 
 /* ---------- results: 3 from artists you know, 7 new, max 2 songs per artist ---------- */
-const KNOWN_COUNT = 3, NEW_COUNT = 7, PER_ARTIST = 2;
+const TOTAL = 10, PER_ARTIST = 2;
 function myArtists() {
   return new Set([...songs.values()].filter((s) => !s.discovered).map((s) => norm(s.artist)));
 }
 function pickResults(target, exclude) {
+  // All new artists if possible; only top up with artists you know when there aren't enough new ones yet.
   const mine = myArtists();
   const scored = [...songs.values()].filter((s) => !exclude.has(s.id))
     .map((s) => ({ s, score: dot(target, s.emb), isNew: !mine.has(norm(s.artist)) }))
     .sort((a, b) => b.score - a.score);
-  const perArtist = new Map(), known = [], fresh = [];
-  for (const x of scored) {
-    const a = norm(x.s.artist);
-    if ((perArtist.get(a) || 0) >= PER_ARTIST) continue;
-    const bucket = x.isNew ? fresh : known, cap = x.isNew ? NEW_COUNT : KNOWN_COUNT;
-    if (bucket.length >= cap) continue;
-    bucket.push(x);
-    perArtist.set(a, (perArtist.get(a) || 0) + 1);
-  }
-  return [...known, ...fresh].sort((a, b) => b.score - a.score);
+  const perArtist = new Map(), out = [];
+  const take = (onlyNew) => {
+    for (const x of scored) {
+      if (out.length >= TOTAL) return;
+      if (onlyNew !== x.isNew || out.includes(x)) continue;
+      const a = norm(x.s.artist);
+      if ((perArtist.get(a) || 0) >= PER_ARTIST) continue;
+      out.push(x);
+      perArtist.set(a, (perArtist.get(a) || 0) + 1);
+    }
+  };
+  take(true);
+  take(false);
+  return out.sort((a, b) => b.score - a.score);
 }
 
 /* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
@@ -623,7 +628,8 @@ $("find").addEventListener("click", async () => {
     renderResults(ranked, tab === "text");
     const nNew = ranked.filter((x) => x.isNew).length, nKnown = ranked.length - nNew;
     status(!ranked.length ? "No other songs to compare yet. Add more artists below." :
-      `${nKnown} from artists you listen to, ${nNew} from new artists.` + (nNew < NEW_COUNT ? ` Crate couldn't find ${NEW_COUNT - nNew} more new artists yet; searching from more songs will grow the pool.` : ""), !ranked.length);
+      nKnown === 0 ? `${nNew} songs, all from artists new to you.` :
+      `${nNew} from new artists, plus ${nKnown} from artists you know because Crate hasn't found enough new ones yet. Searching from more songs grows the pool.`, !ranked.length);
   } catch (e) {
     if (findJob !== job) return; // replaced by a newer search; let that one report
     if (isCancel(e) || job.cancelled) status("Search cancelled. Type a different song whenever you're ready.");
@@ -736,7 +742,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=12", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=13", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
