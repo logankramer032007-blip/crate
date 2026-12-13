@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=4", { type: "module" });
+  worker = new Worker("worker.js?v=5", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -467,7 +467,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=4", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=5", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -508,23 +508,19 @@ $("explain").addEventListener("click", async () => {
 
     const hasGPU = !!navigator.gpu;
     st.textContent = hasGPU ? "Loading the writing model (about 500 MB the first time, then it's saved)…" : "This browser can't run the writing model quickly, so it uses a smaller one. This can take a minute.";
-    const lines = items.map((it) => `${it.n}. "${it.s.title}" by ${it.s.artist} — shared traits: ${it.traits.join(", ") || "similar overall sound"}`).join("\n");
+    const lines = items.slice(0, 6).map((it) => `- "${it.s.title}" by ${it.s.artist}: ${it.traits.join(", ") || "similar overall sound"}`).join("\n");
     const messages = [
-      { role: "system", content: "You write short, vivid, honest explanations of why songs sound alike, for a music discovery app. Use ONLY the sound traits you are given. Never state facts about artists, lyrics, history, popularity, or release dates. Never mention scores. No hype words like 'amazing' or 'perfect'." },
-      { role: "user", content: `The listener started from ${lastSearch.seedLabel}. Its strongest sound traits: ${seedTraits.join(", ")}.\n\nMatches:\n${lines}\n\nWrite exactly:\nS: one sentence (under 25 words) describing the sound these songs share.\nThen one line per match, starting with its number and a colon, under 18 words each, saying what it shares with the listener's pick.\n/no_think` },
+      { role: "system", content: "You describe music for a discovery app in plain, vivid language. Use ONLY the sound traits you are given. Never state facts about artists, lyrics, history, popularity, or release dates. No hype words like 'amazing' or 'perfect'." },
+      { role: "user", content: `The listener started from ${lastSearch.seedLabel}. Its strongest sound traits: ${seedTraits.join(", ")}.\n\nThe closest matches and the traits they share with it:\n${lines}\n\nIn ONE sentence of under 30 words, describe the sound that ties these songs to the listener's pick. Write only the sentence.\n/no_think` },
     ];
-    const res = await askLLM({ messages, hasGPU, maxTokens: 60 + items.length * 40 });
-    st.textContent = "Writing…";
-    const text = (res.text || "").replace(/<think>[\s\S]*?<\/think>/g, "");
-    const sLine = text.match(/^\s*S\s*[:.\-]\s*(.+)$/im);
-    if (sLine) sum.textContent = sLine[1].trim();
-    let written = 0;
-    for (const m of text.matchAll(/^\s*(\d{1,2})\s*[:.)\-]\s*(.+)$/gm)) {
-      const k = +m[1] - 1;
-      const w = cards[k]?.querySelector(".why");
-      if (w && m[2].trim().length > 3) { w.textContent = m[2].trim().replace(/^["']|["']$/g, ""); written++; }
+    const res = await askLLM({ messages, hasGPU, maxTokens: 70 });
+    const sentence = (res.text || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*S\s*[:.\-]\s*/i, "").split("\n").map((x) => x.trim()).find((x) => x.length > 10);
+    if (sentence) {
+      sum.textContent = sentence.replace(/^["']|["']$/g, "");
+      st.textContent = `Summary written by ${res.model.split("/")[1].replace("-ONNX", "")}, running on your device. Song notes come from Crate's sound analysis.`;
+    } else {
+      st.textContent = "The writing model's answer didn't come through cleanly, so these are the plain trait summaries.";
     }
-    st.textContent = written ? `Explained by ${res.model.split("/")[1].replace("-ONNX", "")}, running on your device.` : "The writing model's answer didn't come through cleanly, so these are the plain trait summaries.";
   } catch (e) {
     st.textContent = `Couldn't run the writing model on this device (${e.message}). The trait summaries above still apply.`;
     st.classList.add("err");
