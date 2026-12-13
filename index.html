@@ -73,6 +73,9 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 #findStatus{color:var(--mute);margin:12px 0 0;min-height:1.4em}
 .under{margin-top:16px}
 .under input{width:100%;accent-color:var(--acc);height:44px;margin:0}
+.underexact{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
+.underexact label{margin:0;font-weight:400}
+.underexact input{width:170px;margin:0}
 .under .ends{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:-6px}
 .findrow{display:flex;gap:10px;margin-top:16px}
 .findrow #find{flex:1}
@@ -109,8 +112,9 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 
   <div class="under">
     <label for="under">How underground? <span id="underLabel" class="hint"></span></label>
-    <input type="range" id="under" min="1" max="5" step="1" value="1">
+    <input type="range" id="under" min="0" max="1000" step="1" value="0" aria-describedby="underLabel">
     <div class="ends"><span>Any size</span><span>Deep underground</span></div>
+    <div class="underexact"><label for="underNum">Or type a fan limit:</label> <input type="text" id="underNum" inputmode="numeric" placeholder="any size, or e.g. 25000"></div>
   </div>
   <div class="opts">
     <span>You'll get the 10 closest-matching artists new to you, each with their songs ranked by how much you're likely to like them. Artist sizes come from Deezer fan counts.</span>
@@ -200,6 +204,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=18"></script>
+<script type="module" src="app.js?v=19"></script>
 </body>
 </html>

@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=18", { type: "module" });
+  worker = new Worker("worker.js?v=19", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -550,7 +550,7 @@ function groupFor(key, scorer, exclude) {
   const top = list.slice(0, 2);
   return { key, name, songs: keep, heard: list.length, score: top.reduce((a, x) => a + x.score, 0) / top.length };
 }
-async function pickArtists(target, exclude, seedKeys, lvl = LEVELS[1]) {
+async function pickArtists(target, exclude, seedKeys, lvl = ANY) {
   const mine = myArtists(), scorer = makeScorer(target, exclude);
   const keys = [...new Set([...songs.values()].filter((s) => !exclude.has(s.id)).map((s) => primaryArtist(s.artist)))]
     .filter((k) => k && !seedKeys.has(k));
@@ -602,15 +602,15 @@ async function deepen(state, job) {
 }
 
 /* ---------- underground slider: filter by artist size (Deezer fan counts) ---------- */
-const LEVELS = [
-  null,
-  { max: Infinity, label: "Any size" },
-  { max: 1e6, label: "Under 1 million fans" },
-  { max: 2e5, label: "Under 200,000 fans" },
-  { max: 5e4, label: "Under 50,000 fans" },
-  { max: 1e4, label: "Deep underground: under 10,000 fans" },
-];
-const levelNow = () => LEVELS[+$("under").value] || LEVELS[1];
+// The slider is smooth: far left is any size, then it slides (on a log scale) from 10 million fans down to 500.
+const FAN_TOP = 1e7, FAN_BOTTOM = 500, SLIDER_MAX = 1000;
+const ANY = { max: Infinity, label: "Any size" };
+const nice = (n) => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1); return Math.round(n / p) * p; };
+const sliderToFans = (v) => (v <= 0 ? Infinity : nice(10 ** (Math.log10(FAN_TOP) - (v / SLIDER_MAX) * Math.log10(FAN_TOP / FAN_BOTTOM))));
+const fansToSlider = (n) => (!Number.isFinite(n) ? 0 : Math.round(Math.min(SLIDER_MAX, Math.max(1, (Math.log10(FAN_TOP / Math.min(FAN_TOP, Math.max(FAN_BOTTOM, n))) / Math.log10(FAN_TOP / FAN_BOTTOM)) * SLIDER_MAX))));
+const levelFor = (max) => (!Number.isFinite(max) ? ANY : { max, label: `Under ${max.toLocaleString()} fans` });
+let underMax = Infinity; // exact limit (typed or from the slider)
+const levelNow = () => levelFor(underMax);
 let fans = {};
 try { fans = JSON.parse(localStorage.getItem("crate.fans")) || {}; } catch {}
 const saveFans = () => { try { localStorage.setItem("crate.fans", JSON.stringify(fans)); } catch {} };
@@ -631,10 +631,11 @@ const fanText = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M fans` : n >= 1e3 ? `
 
 /* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
 const DISCOVER_ARTISTS = 15, SONGS_PER_NEW = 2;
-async function discoverFrom(seedArtists, job, lvl = LEVELS[1]) {
+async function discoverFrom(seedArtists, job, lvl = ANY) {
   const mine = myArtists();
   for (const artist of seedArtists.slice(0, MAX_PICKS)) {
-    const key = "crate.disc." + norm(artist) + (lvl.max === Infinity ? "" : "." + lvl.max);
+    // Remember discovery per size band (not per exact number), so small slider nudges don't redo it.
+    const key = "crate.disc." + norm(artist) + (lvl.max === Infinity ? "" : ".b" + Math.round(Math.log10(lvl.max) * 4));
     let done = false;
     try { done = !!localStorage.getItem(key); } catch {}
     if (done) continue;
@@ -889,7 +890,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=18", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=19", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -969,11 +970,28 @@ $("cancelExplain").addEventListener("click", () => {
 });
 
 {
-  let saved = 1;
-  try { saved = +localStorage.getItem("crate.under") || 1; } catch {}
-  $("under").value = String(Math.min(5, Math.max(1, saved)));
-  const show = () => { $("underLabel").textContent = levelNow().label; };
-  $("under").addEventListener("input", () => { show(); try { localStorage.setItem("crate.under", $("under").value); } catch {} });
+  try { const v = localStorage.getItem("crate.underMax"); if (v && v !== "any") underMax = +v || Infinity; } catch {}
+  const save = () => { try { localStorage.setItem("crate.underMax", Number.isFinite(underMax) ? String(underMax) : "any"); } catch {} };
+  const show = () => {
+    $("underLabel").textContent = levelNow().label;
+    $("under").setAttribute("aria-valuetext", levelNow().label);
+    if (document.activeElement !== $("underNum")) $("underNum").value = Number.isFinite(underMax) ? underMax.toLocaleString() : "";
+  };
+  $("under").value = String(fansToSlider(underMax));
+  $("under").addEventListener("input", () => { underMax = sliderToFans(+$("under").value); show(); save(); });
+  const typed = () => {
+    const raw = $("underNum").value.trim().toLowerCase().replace(/[, ]/g, "");
+    if (!raw || raw === "any") underMax = Infinity;
+    else {
+      const m = raw.match(/^(\d+(?:\.\d+)?)([km]?)$/);
+      if (!m) return;
+      underMax = Math.max(1, Math.round(+m[1] * (m[2] === "k" ? 1e3 : m[2] === "m" ? 1e6 : 1)));
+    }
+    $("under").value = String(fansToSlider(underMax));
+    show(); save();
+  };
+  $("underNum").addEventListener("input", typed);
+  $("underNum").addEventListener("change", () => { typed(); $("underNum").blur(); show(); });
   show();
 }
 
