@@ -53,6 +53,19 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 #picked button{min-height:28px;padding:0 8px;border:0;background:transparent;color:var(--acc)}
 #picked .pickhead{flex-basis:100%;font-size:13px;color:var(--mute)}
 #picked span.loading{border-style:dashed;color:var(--mute);padding:4px 12px}
+#breakdowns{margin-top:16px;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+#breakdowns h3{margin:0 0 8px;font-size:16px}
+.bd{border-top:1px solid var(--line);padding:8px 0}
+.bd:first-of-type{border-top:0}
+.bd summary{cursor:pointer;font-weight:600;min-height:32px;display:list-item}
+.bdbody{font-size:15px;line-height:1.5;margin-top:6px}
+.bdbody dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:8px 0}
+.bdbody dt{color:var(--acc);font-weight:600;font-size:14px}
+.bdbody dd{margin:0}
+.bdbody .review{font-style:italic;margin:6px 0 10px}
+.bdbody .keys{color:var(--mute);font-size:14px}
+.bdbody button.small{min-height:36px;font-size:14px;padding:0 12px}
+@media (max-width:560px){.bdbody dl{grid-template-columns:1fr}.bdbody dt{margin-top:6px}}
 #picked .clearpicks{border:1px solid var(--line);border-radius:999px;color:var(--mute);min-height:32px;padding:0 12px}
 #suggest{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;max-height:360px;overflow:auto}
 #suggest li{padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--line)}
@@ -110,6 +123,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <input type="text" id="desc" placeholder="e.g. whispery female vocals, sparse reverb-soaked keys, late at night">
   </div>
 
+  <div id="breakdowns" class="hidden" aria-live="polite"></div>
   <div class="under">
     <label for="under">How underground? <span id="underLabel" class="hint"></span></label>
     <input type="range" id="under" min="0" max="1000" step="1" value="0" aria-describedby="underLabel">
@@ -204,6 +218,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=19"></script>
+<script type="module" src="app.js?v=20"></script>
 </body>
 </html>
