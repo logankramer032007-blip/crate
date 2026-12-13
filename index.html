@@ -100,7 +100,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 </section>
 
 <style>
-#results h2{font-size:26px;margin:6px 0 12px}
+#results h2{font-size:26px;margin:0}
+.rhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin:6px 0 10px}
+#explainSummary{background:var(--panel);border:1px solid var(--acc);border-radius:12px;padding:12px 14px;margin:0 0 8px}
+#explainStatus{margin:0 0 12px;min-height:1.2em}
+.why{margin:4px 0 2px;font-size:15px}
 #resultList{list-style:none;margin:0;padding:0}
 .song{display:flex;gap:14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
 .art{width:64px;height:64px;border-radius:8px;object-fit:cover;background:var(--line);flex:none;display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:24px}
@@ -114,7 +118,12 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .play{flex:none;width:44px;padding:0;font-size:16px}
 </style>
 <section id="results" class="hidden">
-  <h2>Sounds like it</h2>
+  <div class="rhead">
+    <h2>Sounds like it</h2>
+    <button id="explain">Explain these picks</button>
+  </div>
+  <p id="explainSummary" class="hidden"></p>
+  <p id="explainStatus" class="hint" role="status"></p>
   <ol id="resultList"></ol>
 </section>
 

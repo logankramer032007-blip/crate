@@ -87,7 +87,7 @@ function showProgress({ loaded, total, file }) {
   let l = 0, t = 0;
   for (const v of fileProgress.values()) { l += v.loaded; t += v.total; }
   $("modelBar").classList.remove("hidden");
-  $("modelText").textContent = `Downloading the listening model (first time only): ${(l / 1e6).toFixed(0)} of ${(t / 1e6).toFixed(0)} MB`;
+  $("modelText").textContent = `Downloading AI models (first time only, then saved on this device): ${(l / 1e6).toFixed(0)} of ${(t / 1e6).toFixed(0)} MB`;
   $("modelFill").style.width = `${Math.min(100, (l / t) * 100).toFixed(1)}%`;
 }
 let hideTimer;
@@ -364,6 +364,7 @@ $("find").addEventListener("click", async () => {
       .map((s) => ({ s, score: dot(target, s.emb) }))
       .sort((a, b) => b.score - a.score)
       .slice(0, +$("howMany").value);
+    lastSearch = { target, ranked, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
     renderResults(ranked, tab === "text");
     status(ranked.length ? `${ranked.length} closest matches in your library of ${songs.size}.` : "No other songs to compare yet. Add more artists below.", !ranked.length);
   } catch (e) {
@@ -371,10 +372,13 @@ $("find").addEventListener("click", async () => {
   } finally { finding = false; $("find").disabled = false; }
 });
 
-let audioEl = null, playingBtn = null;
+let audioEl = null, playingBtn = null, lastSearch = null;
 function renderResults(list, isText) {
   const ol = $("resultList");
   ol.textContent = "";
+  $("explainSummary").textContent = "";
+  $("explainSummary").classList.add("hidden");
+  $("explainStatus").textContent = "";
   $("results").classList.toggle("hidden", !list.length);
   const scores = list.map((x) => x.score);
   const hi = Math.max(...scores), lo = Math.min(...scores);
@@ -398,7 +402,8 @@ function renderResults(list, isText) {
       if (i === 0) el.className = "first";
       links.append(el);
     });
-    info.append(t, a, m, links);
+    const why = document.createElement("p"); why.className = "why hidden";
+    info.append(t, a, m, why, links);
     li.append(art, info);
     if (s.previewUrl) {
       const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${s.title}`);
@@ -416,6 +421,115 @@ function togglePlay(url, btn) {
   audioEl.play().then(() => (btn.textContent = "❚❚")).catch(() => (btn.textContent = "▶"));
   audioEl.onended = () => (btn.textContent = "▶");
 }
+
+/* ---------- explaining picks: CLAP finds shared sound traits, a small open-source model words them ---------- */
+const TAGS = [
+  "breathy whispered vocals", "soulful R&B vocals", "airy falsetto vocals", "raw emotional shouted vocals",
+  "soft female vocals", "soft male vocals", "layered vocal harmonies", "reverb-drenched atmospheric production",
+  "sparse minimal arrangement", "warm lo-fi tape sound", "polished glossy production", "twinkly clean electric guitars",
+  "distorted fuzzy guitars", "fingerpicked acoustic guitar", "soft piano", "warm synth pads", "deep 808 bass",
+  "trap hi-hats", "live rock drums", "slow tempo", "fast upbeat tempo", "mid-tempo groove", "melancholic",
+  "dreamy and hazy", "intimate late-night mood", "dark and moody", "nostalgic", "energetic and loud",
+  "calm and relaxing", "romantic", "math rock with odd time signatures", "shoegaze wall of sound", "jazzy chords",
+  "electronic beats", "bedroom pop", "indie rock", "alternative R&B", "midwest emo", "hip hop", "ambient textures",
+];
+let tagVecs = null;
+async function getTagVecs() {
+  if (!tagVecs) tagVecs = await ask("texts", { texts: TAGS });
+  return tagVecs;
+}
+// For each tag: how strongly does this sound show it, compared with the rest of the library?
+function traitProfile(vecs, stats, emb) {
+  return vecs.map((tv, i) => (dot(emb, tv) - stats[i].mean) / (stats[i].sd || 1));
+}
+function libraryStats(vecs) {
+  const all = [...songs.values()];
+  return vecs.map((tv) => {
+    const xs = all.map((s) => dot(s.emb, tv));
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length);
+    return { mean, sd };
+  });
+}
+const topTags = (profile, n) => profile.map((z, i) => ({ z, i })).sort((a, b) => b.z - a.z).slice(0, n);
+function sharedTraits(seedProf, songProf) {
+  // Traits strong in both: rank by the weaker of the two scores.
+  return TAGS.map((t, i) => ({ t, s: Math.min(seedProf[i], songProf[i]) }))
+    .sort((a, b) => b.s - a.s).slice(0, 3).filter((x) => x.s > 0).map((x) => x.t);
+}
+function templateReason(traits) {
+  if (!traits.length) return "Similar overall sound and texture.";
+  if (traits.length === 1) return `Shares the ${traits[0]}.`;
+  return `Shares the ${traits.slice(0, -1).join(", ")} and ${traits.at(-1)}.`;
+}
+
+let llmWorker = null, llmNext = 1;
+const llmPending = new Map();
+function askLLM(payload) {
+  if (!llmWorker) {
+    llmWorker = new Worker("llm-worker.js", { type: "module" });
+    llmWorker.onmessage = ({ data }) => {
+      if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
+      const p = llmPending.get(data.id);
+      if (!p) return;
+      llmPending.delete(data.id);
+      hideProgressSoon();
+      data.ok ? p.resolve(data) : p.reject(new Error(data.error));
+    };
+    llmWorker.onerror = (e) => { for (const p of llmPending.values()) p.reject(new Error(e.message || "The writing model failed to start.")); llmPending.clear(); };
+  }
+  return new Promise((resolve, reject) => {
+    const id = llmNext++;
+    llmPending.set(id, { resolve, reject });
+    llmWorker.postMessage({ id, type: "generate", ...payload });
+  });
+}
+
+let explaining = false;
+$("explain").addEventListener("click", async () => {
+  if (explaining || !lastSearch) return;
+  explaining = true; $("explain").disabled = true;
+  const st = $("explainStatus");
+  st.classList.remove("err");
+  try {
+    st.textContent = "Working out what these songs share…";
+    const vecs = await getTagVecs();
+    const stats = libraryStats(vecs);
+    const seedProf = traitProfile(vecs, stats, lastSearch.target);
+    const seedTraits = topTags(seedProf, 5).map((x) => TAGS[x.i]);
+    const items = lastSearch.ranked.slice(0, 12).map(({ s }, n) => ({ n: n + 1, s, traits: sharedTraits(seedProf, traitProfile(vecs, stats, s.emb)) }));
+
+    // Always show the plain version first, so there's something useful even without the writer.
+    const cards = [...document.querySelectorAll("#resultList .song")];
+    items.forEach((it, k) => { const w = cards[k]?.querySelector(".why"); if (w) { w.textContent = templateReason(it.traits); w.classList.remove("hidden"); } });
+    const sum = $("explainSummary");
+    sum.textContent = `What stands out in your pick: ${seedTraits.slice(0, 3).join(", ")}.`;
+    sum.classList.remove("hidden");
+
+    const hasGPU = !!navigator.gpu;
+    st.textContent = hasGPU ? "Loading the writing model (about 1 GB the first time, then it's saved)…" : "This browser can't run the writing model quickly, so it uses a smaller one. This can take a minute.";
+    const lines = items.map((it) => `${it.n}. "${it.s.title}" by ${it.s.artist} — shared traits: ${it.traits.join(", ") || "similar overall sound"}`).join("\n");
+    const messages = [
+      { role: "system", content: "You write short, vivid, honest explanations of why songs sound alike, for a music discovery app. Use ONLY the sound traits you are given. Never state facts about artists, lyrics, history, popularity, or release dates. Never mention scores. No hype words like 'amazing' or 'perfect'." },
+      { role: "user", content: `The listener started from ${lastSearch.seedLabel}. Its strongest sound traits: ${seedTraits.join(", ")}.\n\nMatches:\n${lines}\n\nWrite exactly:\nS: one sentence (under 25 words) describing the sound these songs share.\nThen one line per match, starting with its number and a colon, under 18 words each, saying what it shares with the listener's pick.\n/no_think` },
+    ];
+    const res = await askLLM({ messages, hasGPU, maxTokens: 60 + items.length * 40 });
+    st.textContent = "Writing…";
+    const text = (res.text || "").replace(/<think>[\s\S]*?<\/think>/g, "");
+    const sLine = text.match(/^\s*S\s*[:.\-]\s*(.+)$/im);
+    if (sLine) sum.textContent = sLine[1].trim();
+    let written = 0;
+    for (const m of text.matchAll(/^\s*(\d{1,2})\s*[:.)\-]\s*(.+)$/gm)) {
+      const k = +m[1] - 1;
+      const w = cards[k]?.querySelector(".why");
+      if (w && m[2].trim().length > 3) { w.textContent = m[2].trim().replace(/^["']|["']$/g, ""); written++; }
+    }
+    st.textContent = written ? `Explained by ${res.model.split("/")[1].replace("-ONNX", "")}, running on your device.` : "The writing model's answer didn't come through cleanly, so these are the plain trait summaries.";
+  } catch (e) {
+    st.textContent = `Couldn't run the writing model on this device (${e.message}). The trait summaries above still apply.`;
+    st.classList.add("err");
+  } finally { explaining = false; $("explain").disabled = false; }
+});
 
 /* ---------- start ---------- */
 (async () => {

@@ -66,6 +66,17 @@ self.onmessage = async ({ data }) => {
       const { text_embeds } = await textModel(inputs);
       return self.postMessage({ id, ok: true, embedding: normalize(text_embeds.data) });
     }
+    if (type === "texts") {
+      // Many short descriptions at once (used for sound-trait tags).
+      await loadText();
+      const inputs = tokenizer(data.texts, { padding: true, truncation: true });
+      const { text_embeds } = await textModel(inputs);
+      const [n, d] = text_embeds.dims;
+      const all = text_embeds.data;
+      const list = [];
+      for (let i = 0; i < n; i++) list.push(normalize(all.slice(i * d, (i + 1) * d)));
+      return self.postMessage({ id, ok: true, embedding: list });
+    }
     throw new Error("Unknown request " + type);
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err?.message || err) });
