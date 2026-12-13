@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=21", { type: "module" });
+  worker = new Worker("worker.js?v=22", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -903,7 +903,7 @@ function writeReview(b, body, btn) {
     ];
     try {
       const res = await askLLM({ messages, hasGPU: !!navigator.gpu, maxTokens: 220 });
-      const text = (res.text || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*(review|here.*?:)\s*:?/i, "").trim().replace(/^["']|["']$/g, "");
+      const text = (res.text || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*(review|here.*?:)\s*:?/i, "").trim().replace(/^"([\s\S]*)"$/, "$1");
       if (text.length > 120 && !/[<{}]|\bfacts?\b|as an ai/i.test(text)) {
         b.review = text + " (Written on your device by Qwen3 from Crate's analysis.)";
         fillBreakdown(body, b);
@@ -1161,7 +1161,7 @@ $("find").addEventListener("click", async () => {
     const seedKeys = new Set(tab === "lib" ? picked.map((id) => primaryArtist(songs.get(id).artist)) : []);
     const lvl = levelNow();
     let desc = null;
-    if (descProfile) { const vecs = await getTraitVecs(); desc = { vecs, stats: traitStats(vecs), weights: descWeights(descProfile) }; }
+    if (descProfile) { const vecs = await getTraitVecs(); desc = { vecs, stats: traitStats(vecs), weights: descWeights(descProfile), many: tab === "lib" && picked.length > 1 }; }
     const { groups, scorer, shortBy } = await pickArtists(target, exclude, seedKeys, lvl, desc);
     check(job);
     const state = { groups, scorer, exclude, desc, isText: tab === "text" };
@@ -1233,7 +1233,7 @@ function renderResults(state) {
     const kept = keepWhy.find(([k]) => k === g.key);
     const hits = state.desc && g.songs[0]?.prof ? matchedTraits(state.desc.weights, g.songs[0].prof) : [];
     if (kept && kept[1]) why.textContent = kept[1];
-    else if (hits.length) why.textContent = `Matches your song's ${listWords(hits)}.`;
+    else if (hits.length) why.textContent = `Matches ${state.desc.many ? "your songs'" : "your song's"} ${listWords(hits)}.`;
     else why.classList.add("hidden");
     info.append(n, h, m, why, linkRow(artistLinks(g.name), "links"));
     head.append(art, info);
@@ -1321,7 +1321,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=21", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=22", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
