@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=10", { type: "module" });
+  worker = new Worker("worker.js?v=11", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -357,23 +357,27 @@ $("libSearch").addEventListener("keydown", (e) => {
 });
 
 // Look up any song on Apple Music, listen to its preview, add it to the library and pick it.
-async function addFromApple(query) {
+async function addFromApple(query, job) {
   status(`Looking up "${query}" on Apple Music…`);
   const data = await jsonp(`https://itunes.apple.com/search?entity=song&limit=10&term=${encodeURIComponent(query)}`);
+  check(job);
   const r = (data.results || []).find((x) => x.previewUrl && x.kind === "song");
   if (!r) throw new Error(`Couldn't find "${query}" on Apple Music. Try adding the artist name.`);
   const id = `am:${r.trackId}`;
   if (!songs.has(id)) {
     status(`Listening to "${r.trackName}" by ${r.artistName}…`);
     const res = await fetch(r.previewUrl);
+    check(job);
     if (!res.ok) throw new Error("Apple's preview for that song isn't available.");
     const emb = await embedAudio(await res.arrayBuffer());
+    check(job);
     await saveSong({
       id, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
       artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl, appleUrl: r.trackViewUrl, emb,
     });
     updateStat();
   }
+  check(job);
   picked = [id];
   renderPicked();
   $("libSearch").value = "";
@@ -476,12 +480,19 @@ async function discoverFrom(seedArtists, job) {
 
 /* ---------- searching ---------- */
 const status = (m, err) => { $("findStatus").textContent = m; $("findStatus").classList.toggle("err", !!err); };
-let finding = false, findJob = null;
+let finding = false, findJob = null, findRun = null;
 $("find").addEventListener("click", async () => {
-  if (finding) return;
+  // A new search while one is running replaces it: stop the old one first.
+  if (finding && findJob) {
+    findJob.cancelled = true;
+    resetAudioWorker();
+    try { await findRun; } catch {}
+  }
+  let done;
+  findRun = new Promise((r) => (done = r));
   let target, exclude = new Set();
   const job = (findJob = { cancelled: false });
-  finding = true; $("find").disabled = true; $("cancelFind").classList.remove("hidden");
+  finding = true; $("cancelFind").classList.remove("hidden");
   try {
     if (tab === "lib") {
       // Text still in the search box means the person wants that song: use it, not an older pick.
@@ -490,7 +501,7 @@ $("find").addEventListener("click", async () => {
         const q = norm(typed);
         const hit = [...songs.values()].find((s) => norm(`${s.title} ${s.artist}`) === q || norm(s.title) === q);
         if (hit) { picked = [hit.id]; renderPicked(); $("libSearch").value = ""; $("suggest").classList.add("hidden"); }
-        else await addFromApple(typed);
+        else await addFromApple(typed, job);
         check(job);
       }
       if (!picked.length) throw new Error("Type a song (and artist) to search from.");
@@ -519,9 +530,13 @@ $("find").addEventListener("click", async () => {
     status(!ranked.length ? "No other songs to compare yet. Add more artists below." :
       `${nKnown} from artists you listen to, ${nNew} from new artists.` + (nNew < NEW_COUNT ? ` Crate couldn't find ${NEW_COUNT - nNew} more new artists yet; searching from more songs will grow the pool.` : ""), !ranked.length);
   } catch (e) {
-    if (isCancel(e) || job.cancelled) status("Search cancelled. Any new artists Crate already listened to are kept for next time.");
+    if (findJob !== job) return; // replaced by a newer search; let that one report
+    if (isCancel(e) || job.cancelled) status("Search cancelled. Type a different song whenever you're ready.");
     else status(e.message, true);
-  } finally { finding = false; $("find").disabled = false; $("cancelFind").classList.add("hidden"); }
+  } finally {
+    if (findJob === job) { finding = false; $("cancelFind").classList.add("hidden"); }
+    done();
+  }
 });
 $("cancelFind").addEventListener("click", () => {
   if (!finding || !findJob) return;
@@ -626,7 +641,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=10", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=11", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
