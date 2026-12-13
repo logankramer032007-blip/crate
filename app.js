@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=23", { type: "module" });
+  worker = new Worker("worker.js?v=24", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -703,12 +703,105 @@ async function fetchPreview(s) {
   if (!res || !res.ok) { const u = await freshPreview(s); res = u ? await fetch(u).catch(() => null) : null; }
   return res && res.ok ? res.arrayBuffer() : null;
 }
+/* Real-world facts, so the breakdown isn't only the listening AI's guess. */
+// MusicBrainz: a free, open music database with genre tags from listeners. It allows about one request a second.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let mbChain = Promise.resolve();
+function mbGet(url) {
+  const p = mbChain.then(async () => {
+    for (let i = 0; i < 4; i++) {
+      const r = await fetch(url).catch(() => null);
+      if (r && r.ok) return r.json();
+      await sleep(1500 + i * 1200);
+    }
+    return null;
+  });
+  mbChain = p.then(() => sleep(1100), () => sleep(1100));
+  return p;
+}
+let mbCache = {};
+try { mbCache = JSON.parse(localStorage.getItem("crate.mb")) || {}; } catch {}
+const saveMb = () => { try { localStorage.setItem("crate.mb", JSON.stringify(mbCache)); } catch {} };
+const JUNK_TAG = /seen live|favou?rite|american|british|english|usa|\buk\b|canadian|australian|swedish|german|french|japanese|female|male|vocalist|singer|band|^\d+s?$|awesome|beautiful|love|best/i;
+const GENERIC_TAG = new Set(["rock", "pop", "electronic", "alternative", "indie", "dance", "experimental", "instrumental"]);
+// Genre tags for an artist: [[tag, weight 0-1], ...] plus the year they started. Cached on this device.
+async function mbArtist(name, curated = false) {
+  const key = primaryArtist(name);
+  const hit = mbCache[key];
+  if (hit && (!curated || hit.cur)) return hit;
+  const d = await mbGet(`https://musicbrainz.org/ws/2/artist/?query=${encodeURIComponent(`artist:"${name.replace(/"/g, "")}"`)}&fmt=json&limit=5`);
+  if (!d) return { tags: [], begin: null, failed: true };
+  const a = (d.artists || []).find((x) => primaryArtist(x.name) === key) || ((d.artists || [])[0]?.score >= 95 ? d.artists[0] : null);
+  let raw = (a?.tags || []).map((t) => [t.name.toLowerCase(), t.count || 1]);
+  let cur = false;
+  if (a && curated) {
+    const g = await mbGet(`https://musicbrainz.org/ws/2/artist/${a.id}?inc=genres&fmt=json`);
+    if (g && g.genres?.length) { raw = g.genres.map((t) => [t.name.toLowerCase(), t.count || 1]); cur = true; }
+  }
+  raw = raw.filter(([t, c]) => c > 0 && !JUNK_TAG.test(t)).sort((x, y) => y[1] - x[1]).slice(0, 8);
+  const top = raw[0]?.[1] || 1;
+  const out = { tags: raw.map(([t, c]) => [t, Math.round((c / top) * 100) / 100]), begin: a?.["life-span"]?.begin ? +a["life-span"].begin.slice(0, 4) : null, cur };
+  mbCache[key] = out; saveMb();
+  return out;
+}
+// How much two artists' genre tags overlap (0 to 1). Broad tags like "rock" count for less.
+function genreSim(seedTags, candTags) {
+  if (!seedTags.length || !candTags.length) return null;
+  const w = (t, x) => x * (GENERIC_TAG.has(t) ? 0.4 : 1);
+  const cand = new Map(candTags);
+  let hit = 0, total = 0;
+  for (const [t, x] of seedTags) {
+    const ws = w(t, x);
+    total += ws;
+    if (cand.has(t)) hit += ws * Math.min(1, 0.4 + cand.get(t));
+    else {
+      const head = t.split(" ").at(-1);
+      if (candTags.some(([c]) => c !== t && c.split(" ").at(-1) === head && !GENERIC_TAG.has(c))) hit += ws * 0.3;
+    }
+  }
+  return total ? Math.min(1, hit / total) : null;
+}
+const mergeTags = (lists) => {
+  const m = new Map();
+  for (const l of lists) for (const [t, x] of l) m.set(t, (m.get(t) || 0) + x / lists.length);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+};
+const nameTags = (tags, n = 4) => {
+  const specific = tags.filter(([t]) => !GENERIC_TAG.has(t)).map(([t]) => t);
+  return (specific.length >= 2 ? specific : tags.map(([t]) => t)).slice(0, n);
+};
+// The other catalog's preview is usually a different part of the song; hearing both keeps a soft intro
+// or a quiet bridge from skewing the read. Deezer also knows the real tempo.
+async function secondOpinion(s) {
+  const out = { bpm: null, emb: null };
+  try {
+    let dz = null;
+    if (String(s.id).startsWith("dz:")) dz = { id: s.id.slice(3) };
+    else {
+      const r = await jsonp(`https://api.deezer.com/search/track?q=${encodeURIComponent(`${s.title} ${primaryArtist(s.artist)}`)}&limit=5&output=jsonp`);
+      dz = (r.data || []).find((t) => songKey(fromDeezer(t)) === songKey(s)) || null;
+      if (dz?.preview) {
+        const res = await fetch(dz.preview);
+        if (res.ok) out.emb = await embedAudio(await res.arrayBuffer());
+      }
+    }
+    if (dz) { const t = await jsonp(`https://api.deezer.com/track/${dz.id}?output=jsonp`); if (t?.bpm > 40) out.bpm = Math.round(t.bpm); }
+    if (String(s.id).startsWith("dz:")) {
+      const r = await jsonp(`https://itunes.apple.com/search?entity=song&limit=8&term=${encodeURIComponent(`${s.title} ${primaryArtist(s.artist)}`)}`);
+      const a = (r.results || []).find((x) => x.previewUrl && songKey(fromApple(x)) === songKey(s));
+      if (a) { const res = await fetch(a.previewUrl); if (res.ok) out.emb = await embedAudio(await res.arrayBuffer()); }
+    }
+  } catch (e) { if (isCancel(e)) throw e; }
+  return out;
+}
 // Genre and year from Apple, when the song is in their catalog.
 async function songMeta(s) {
   if (s.genre !== undefined) return s;
   try {
     const r = await jsonp(`https://itunes.apple.com/search?entity=song&limit=8&term=${encodeURIComponent(`${s.title} ${primaryArtist(s.artist)}`)}`);
-    const hit = (r.results || []).find((x) => songKey({ title: x.trackName, artist: x.artistName }) === songKey(s));
+    const hits = (r.results || []).filter((x) => songKey({ title: x.trackName, artist: x.artistName }) === songKey(s) && x.releaseDate)
+      .sort((a, b) => a.releaseDate.localeCompare(b.releaseDate));
+    const hit = hits[0];
     return { ...s, genre: hit?.primaryGenreName || "", year: hit?.releaseDate ? hit.releaseDate.slice(0, 4) : "" };
   } catch { return { ...s, genre: "", year: "" }; }
 }
@@ -749,8 +842,9 @@ function strongest(profile, cat, max = 3, min = 1, cut = 0.6, banned = []) {
   }
   return out;
 }
-function composeBreakdown(s, profile, m) {
+function composeBreakdown(s, profile, m, tags = []) {
   const mood = strongest(profile, "mood", 3), style = strongest(profile, "style", 3);
+  const genres = nameTags(tags, 4);
   // The measured tempo and volume outrank the AI's guesses where they disagree.
   const slowWords = ["very slow", "slow", "gentle and low-key"], fastWords = ["fast and upbeat", "high-energy", "danceable", "bouncy"];
   const energy = strongest(profile, "energy", 1, 1, 0.6, m?.bpm >= 120 ? slowWords : m?.bpm && m.bpm < 90 ? fastWords : []);
@@ -762,16 +856,16 @@ function composeBreakdown(s, profile, m) {
   const loudWord = !m ? "" : m.loud > -9 ? "It's mastered loud and dense, hitting hard the whole way through" : m.loud > -14 ? "It sits at a comfortable, full volume" : "It's mixed quiet and roomy, leaving lots of space";
   const swingWord = !m ? "" : m.swing > 16 ? ", with big swings between quiet and loud moments." : m.swing < 9 ? ", staying level rather than building and dropping." : ", with some natural rise and fall.";
   const sections = [
-    ["Overview", `"${s.title}" by ${s.artist}${s.year && s.genre ? `, a ${s.year} release filed under ${s.genre},` : s.year ? `, released in ${s.year},` : s.genre ? `, filed under ${s.genre},` : ""} sounds mostly like ${listWords(style.map((x) => x.w))}. It moves at a ${tempoWord}, and the overall energy reads as ${energy[0].w}.`],
+    ["Overview", `"${s.title}" by ${s.artist}${s.year && s.genre ? `, a ${s.year} release filed under ${s.genre},` : s.year ? `, released in ${s.year},` : s.genre ? `, filed under ${s.genre},` : ""} ${genres.length ? `sits in ${listWords(genres)} territory (genre tags from MusicBrainz listeners)` : `sounds mostly like ${listWords(style.map((x) => x.w))}`}. It moves at a ${tempoWord}, and the overall energy reads as ${energy[0].w}.`],
     ["Mood", `${cap(listWords(mood.map((x) => x.w)))}. That's the emotional center of the track, and it's the first thing Crate looks for in a match.`],
     ["Vocals", noVox ? "It's instrumental, so the instruments and texture carry all of the feeling." : `${cap(listWords(vox.map((x) => x.w)))} ${vox.length > 1 ? "lead" : "leads"} the song.`],
     ["Instruments", `Built around ${listWords(inst.map((x) => x.w))}.`],
     ["Production", `It's ${listWords(prod.map((x) => x.w))}. ${loudWord}${swingWord}`.trim()],
     ["Where it fits", `It feels made for ${listWords(set.map((x) => x.w))}.`],
-    ["Why you might like it", `The pull here is the mix of ${listWords([mood[0].w, style[0].w, (noVox ? inst[0] : vox[0]).w])}${prod[0] ? `, with a production that's ${prod[0].w}` : ""}. Crate will look for songs that hit that same combination, not just the same genre.`],
+    ["Why you might like it", `The pull here is the mix of ${listWords([mood[0].w, genres[0] || style[0].w, (noVox ? inst[0] : vox[0]).w])}${prod[0] ? `, with a production that's ${prod[0].w}` : ""}. Crate will look for songs that hit that same combination, not just the same genre.`],
   ];
-  const keys = [mood[0], mood[1], style[0], vox[0], inst[0], prod[0], set[0]].filter(Boolean);
-  return { sections, keys: [...new Map(keys.map((k) => [k.i, k])).values()].map((k) => k.w), facts: { mood, energy, style, vox, inst, prod, set, m, year: s.year } };
+  const keys = [mood[0], mood[1], genres.length ? null : style[0], vox[0], inst[0], prod[0]].filter(Boolean);
+  return { sections, keys: [...genres.slice(0, 3), ...[...new Map(keys.map((k) => [k.i, k])).values()].map((k) => k.w)], facts: { mood, energy, style: genres.length ? genres.map((w) => ({ w })) : style, vox, inst, prod, set, m, year: s.year } };
 }
 
 const breakdowns = new Map(); // song id -> Promise<{sections, keys, profile, facts, review?}>
@@ -780,6 +874,14 @@ function describeSong(id, audioSource) {
   const p = (async () => {
     let s = songs.get(id);
     if (!s) throw new Error("Song not found");
+    // Hear a second clip of the song (when the other catalog has it) and fetch its real tempo.
+    if (!s.twoClips && s.source !== "file") {
+      const second = await secondOpinion(s);
+      s = { ...s, twoClips: true, bpm: second.bpm || s.bpm || null };
+      if (second.emb) { s.emb = average([s.emb, second.emb]); }
+      await saveSong(s);
+    }
+    const truth = s.source === "file" ? { tags: [], begin: null } : await mbArtist(primaryArtist(s.artist) === norm(s.artist) ? s.artist : s.artist.split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim(), true);
     const vecs = await getTraitVecs();
     const stats = traitStats(vecs);
     const profile = profileOf(s.emb, vecs, stats);
@@ -792,7 +894,9 @@ function describeSong(id, audioSource) {
     }
     if (s.source !== "file") s = await songMeta(s);
     if (songs.has(id)) await saveSong({ ...s, measure: m });
-    return { ...composeBreakdown(s, profile, m), profile, title: s.title, artist: s.artist };
+    const mm = m || {};
+    if (s.bpm) { mm.bpm = s.bpm; }
+    return { ...composeBreakdown(s, profile, Object.keys(mm).length ? mm : null, truth.tags), profile, tags: truth.tags, year: +s.year || null, title: s.title, artist: s.artist };
   })();
   breakdowns.set(id, p);
   p.catch(() => breakdowns.delete(id));
@@ -810,8 +914,8 @@ function blendProfiles(profiles) {
   });
 }
 // Which traits the matching leans on: the strongest ones, plus a few the song clearly is NOT.
-function descWeights(profile) {
-  const ranked = profile.map((z, i) => ({ z, i })).sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
+function descWeights(profile, skipStyle = false) {
+  const ranked = profile.map((z, i) => ({ z, i })).filter((x) => !(skipStyle && ALL_TRAITS[x.i].c === "style")).sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
   return ranked.filter((x) => Math.abs(x.z) > 0.5).slice(0, 28);
 }
 function descScoreOf(weights, prof) {
@@ -898,13 +1002,13 @@ function writeReview(b, body, btn) {
       `Fits: ${f.set.map((x) => x.w).join(", ")}`,
     ].join("\n");
     const messages = [
-      { role: "system", content: "You are a music critic writing for a discovery app. Use ONLY the facts given. Never mention lyrics, the artist's history, popularity, or awards. No hype words like 'amazing' or 'masterpiece'." },
+      { role: "system", content: "You are a music critic writing for a discovery app. Use ONLY the facts given. Never mention lyrics or what the song is about, the artist's history, popularity, or awards. No hype words like 'amazing' or 'masterpiece'." },
       { role: "user", content: `${facts}\n\nWrite a vivid 4-sentence review of how this song sounds and feels, and why a listener might love it. Write only the review.\n/no_think` },
     ];
     try {
       const res = await askLLM({ messages, hasGPU: !!navigator.gpu, maxTokens: 220 });
       const text = (res.text || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*(review|here.*?:)\s*:?/i, "").trim().replace(/^"([\s\S]*)"$/, "$1");
-      if (text.length > 120 && !/[<{}]|\bfacts?\b|as an ai/i.test(text)) {
+      if (text.length > 120 && !/[<{}]|\bfacts?\b|as an ai|lyric/i.test(text)) {
         b.review = text + " (Written on your device by Qwen3 from Crate's analysis.)";
         fillBreakdown(body, b);
       } else { btn.textContent = "The writer's answer came out garbled. The breakdown above still applies."; }
@@ -968,7 +1072,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   const keys = [...new Set([...songs.values()].filter((s) => !exclude.has(s.id)).map((s) => primaryArtist(s.artist)))]
     .filter((k) => k && !seedKeys.has(k) && !skip.has(k));
   // Artists you've already been shown slide down a bit each time, so repeat searches bring new names.
-  const rank = (g) => g.score - (g.isNew ? scorer.scale * 0.35 * Math.min(3, shownBefore[g.key] || 0) : 0);
+  const rank = (g) => g.score + (g.adj || 0) - (g.isNew ? scorer.scale * 0.35 * Math.min(3, shownBefore[g.key] || 0) : 0);
   const groups = keys.map((k) => groupFor(k, scorer, exclude)).filter(Boolean).map((g) => ({ ...g, isNew: !mine.has(g.key) }))
     .sort((a, b) => rank(b) - rank(a));
   let fresh = groups.filter((g) => g.isNew);
@@ -976,6 +1080,22 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   if (desc) {
     const fits = fresh.filter((g) => g.fit > -0.15);
     if (fits.length >= ARTISTS + 3) fresh = fits;
+  }
+  // Same general sound means the same kind of music: check the top candidates' genre tags (and era)
+  // against your song's, push matches up, and drop the ones with nothing in common.
+  if (desc?.tags?.length && fresh.length) {
+    const top = fresh.slice(0, 26);
+    let k = 0;
+    for (const g of top) {
+      if (!mbCache[g.key]) { k++; status(`Checking what kind of music each match is (${k})…`); }
+      const info = await mbArtist(g.name);
+      g.genre = genreSim(desc.tags, info.tags);
+      g.era = info.begin && desc.year ? Math.abs(info.begin - desc.year) : null;
+    }
+    const bonus = (g) => (g.genre == null ? 0 : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
+    for (const g of top) g.adj = scorer.scale * bonus(g);
+    const keep = top.filter((g) => g.genre == null || g.genre >= 0.1);
+    fresh = (keep.length >= ARTISTS ? keep : top).concat(fresh.slice(26)).sort((a, b) => rank(b) - rank(a));
   }
   let shortBy = 0;
   if (lvl.max !== Infinity) {
@@ -1151,8 +1271,10 @@ function descQueries(profile) {
   return [...new Set(q.filter(Boolean))].slice(0, 5);
 }
 // Method 1: search Deezer's human-made playlists for the description and listen to new artists on them.
-async function discoverByDescription(profile, job, lvl) {
-  const queries = descQueries(profile);
+async function discoverByDescription(profile, job, lvl, tags = [], year = null) {
+  const g = nameTags(tags, 3);
+  const dec = year ? `${String(Math.floor(year / 10) * 10).slice(2)}s` : "";
+  const queries = g.length ? [...new Set([dec && `${dec} ${g[0]}`, g[0], dec && g[1] && `${dec} ${g[1]}`, g[1], g[2]].filter(Boolean))].slice(0, 4) : descQueries(profile);
   const counts = new Map(), byArtist = new Map();
   for (const q of queries) {
     check(job);
@@ -1179,7 +1301,7 @@ async function discoverByDescription(profile, job, lvl) {
     await lookupFans(ranked.map((x) => x.t.artist.name));
     ranked = ranked.filter((x) => fitsLevel(x.k, lvl));
   }
-  return listenToTracks(ranked.map((x) => x.t), job, "Finding artists that fit the description", 14);
+  return listenToTracks(ranked.map((x) => x.t), job, "Finding artists that fit the description", 10);
 }
 // Method 2: follow the vibe outward from the best new matches to the artists related to them.
 async function snowball(groups, job, lvl) {
@@ -1201,7 +1323,7 @@ async function snowball(groups, job, lvl) {
   }
   saveFans();
   const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
-  const names = [...new Map(pool.filter((a) => !have.has(primaryArtist(a.name))).map((a) => [primaryArtist(a.name), a.name])).values()].slice(0, 8);
+  const names = [...new Map(pool.filter((a) => !have.has(primaryArtist(a.name))).map((a) => [primaryArtist(a.name), a.name])).values()].slice(0, 6);
   let n = 0;
   for (const name of names) {
     check(job);
@@ -1243,7 +1365,7 @@ $("find").addEventListener("click", async () => {
   }
   let done;
   findRun = new Promise((r) => (done = r));
-  let target, exclude = new Set(), descProfile = null;
+  let target, exclude = new Set(), descProfile = null, descTags = [], descYear = null;
   const job = (findJob = { cancelled: false });
   finding = true; $("cancelFind").classList.remove("hidden");
   clearTimeout(suggestTimer); suggestSeq++; $("suggest").classList.add("hidden"); // drop any late suggestions
@@ -1261,11 +1383,17 @@ $("find").addEventListener("click", async () => {
       }
       if (!picked.length) throw new Error("Type a song (and artist) to search from.");
       if (songs.size < 2) throw new Error("Add some artists to your library below so there are songs to compare with.");
-      target = average(picked.map((id) => songs.get(id).emb));
       picked.forEach((id) => exclude.add(id));
       status(picked.length > 1 ? "Reading your songs closely…" : "Reading your song closely…");
-      try { descProfile = blendProfiles((await Promise.all(picked.map((id) => describeSong(id)))).map((b) => b.profile)); } catch (e) { if (isCancel(e)) throw e; }
+      try {
+        const bs = await Promise.all(picked.map((id) => describeSong(id)));
+        descProfile = blendProfiles(bs.map((b) => b.profile));
+        descTags = mergeTags(bs.map((b) => b.tags || []).filter((t) => t.length));
+        const ys = bs.map((b) => b.year).filter(Boolean);
+        descYear = ys.length ? Math.round(ys.reduce((a, b) => a + b, 0) / ys.length) : null;
+      } catch (e) { if (isCancel(e)) throw e; }
       check(job);
+      target = average(picked.map((id) => songs.get(id).emb)); // after the second clip has been heard
       await discoverFrom([...new Set(picked.map((id) => songs.get(id).artist))], job, levelNow());
     } else if (!songs.size) {
       throw new Error("Your library is empty. Add some artists below first.");
@@ -1293,15 +1421,17 @@ $("find").addEventListener("click", async () => {
     const lvl = levelNow();
     let desc = null;
     if (descProfile) {
-      if (tab !== "text") await discoverByDescription(descProfile, job, lvl);
+      if (tab !== "text") await discoverByDescription(descProfile, job, lvl, descTags, descYear);
       check(job);
       const vecs = await getTraitVecs();
-      const sentence = descWeights(descProfile).filter((x) => x.z > 0).slice(0, 7).map((x) => ALL_TRAITS[x.i].p).join(", ");
+      const g = nameTags(descTags, 3);
+      const sentence = [descYear && g.length ? `${Math.floor(descYear / 10) * 10}s ${g.join(", ")}` : g.join(", "),
+        ...descWeights(descProfile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
       let textEmb = null;
       try { status("Matching songs against the written description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
       check(job);
       traitStatsCache = null;
-      desc = { vecs, stats: traitStats(vecs), weights: descWeights(descProfile), textEmb, many: tab === "lib" && picked.length > 1 };
+      desc = { vecs, stats: traitStats(vecs), weights: descWeights(descProfile, descTags.length > 0), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1 };
     }
     let { groups, scorer, shortBy } = await pickArtists(target, exclude, seedKeys, lvl, desc);
     check(job);
@@ -1399,12 +1529,16 @@ function renderResults(state) {
     const m = document.createElement("div"); m.className = "match";
     const rel = ghi === glo ? 1 : (g.score - glo) / (ghi - glo);
     const size = fans[g.key] >= 0 ? ` · ${fanText(fans[g.key])}` : "";
-    m.textContent = `${g.isNew ? "New artist for you" : "An artist you know"} · ${rel > 0.66 ? "Fits the vibe closely" : rel > 0.33 ? "Fits the vibe" : "Same neighborhood"}${size}`;
+    m.textContent = `${g.isNew ? "New artist for you" : "An artist you know"} · ${g.genre != null && g.genre < 0.1 ? "Different style, similar sound" : rel > 0.66 ? "Fits the vibe closely" : rel > 0.33 ? "Fits the vibe" : "Same neighborhood"}${size}`;
     const why = document.createElement("p"); why.className = "why";
     const kept = keepWhy.find(([k]) => k === g.key);
     const hits = state.desc && g.songs[0]?.prof ? matchedTraits(state.desc.weights, g.songs[0].prof) : [];
     if (kept && kept[1]) why.textContent = kept[1];
-    else if (hits.length) why.textContent = `Matches ${state.desc.many ? "your songs'" : "your song's"} ${listWords(hits)}.`;
+    else if (hits.length || g.genre != null) {
+      const theirs = new Set((mbCache[g.key]?.tags || []).map(([t]) => t));
+      const shared = nameTags((state.desc.tags || []).filter(([t]) => theirs.has(t)), 3);
+      why.textContent = (shared.length ? `Also tagged ${listWords(shared)}. ` : "") + (hits.length ? `Matches ${state.desc.many ? "your songs'" : "your song's"} ${listWords(hits)}.` : "");
+    }
     else why.classList.add("hidden");
     info.append(n, h, m, why, linkRow(artistLinks(g.name), "links"));
     head.append(art, info);
@@ -1492,7 +1626,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=23", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=24", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
