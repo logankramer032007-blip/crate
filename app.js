@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=6", { type: "module" });
+  worker = new Worker("worker.js?v=7", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -297,12 +297,19 @@ $("libSearch").addEventListener("input", () => {
   const ul = $("suggest");
   ul.textContent = "";
   if (!q) return ul.classList.add("hidden");
-  const hits = [...songs.values()].filter((s) => norm(`${s.title} ${s.artist}`).includes(q) && !picked.includes(s.id)).slice(0, 8);
-  if (!hits.length) {
-    const li = document.createElement("li");
-    li.textContent = songs.size ? "No match in your library. Add that artist below first." : "Your library is empty. Add some artists below first.";
-    li.style.cursor = "default"; ul.append(li);
-  }
+  const hits = [...songs.values()].filter((s) => norm(`${s.title} ${s.artist}`).includes(q) && !picked.includes(s.id)).slice(0, 7);
+  // Always offer to fetch any song from Apple Music, not just ones already in the library.
+  const raw = $("libSearch").value.trim();
+  const web = document.createElement("li");
+  web.tabIndex = 0;
+  web.textContent = `Find "${raw}" on Apple Music and listen to it`;
+  web.style.color = "var(--acc)";
+  const goWeb = () => {
+    ul.classList.add("hidden");
+    addFromApple(raw).then(() => $("find").click()).catch((err) => status(err.message, true));
+  };
+  web.addEventListener("click", goWeb);
+  web.addEventListener("keydown", (e) => { if (e.key === "Enter") goWeb(); });
   for (const s of hits) {
     const li = document.createElement("li");
     li.tabIndex = 0;
@@ -312,8 +319,38 @@ $("libSearch").addEventListener("input", () => {
     li.addEventListener("keydown", (e) => { if (e.key === "Enter") choose(); });
     ul.append(li);
   }
+  ul.append(web);
   ul.classList.remove("hidden");
 });
+$("libSearch").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("find").click(); }
+});
+
+// Look up any song on Apple Music, listen to its preview, add it to the library and pick it.
+async function addFromApple(query) {
+  status(`Looking up "${query}" on Apple Music…`);
+  const data = await jsonp(`https://itunes.apple.com/search?entity=song&limit=10&term=${encodeURIComponent(query)}`);
+  const r = (data.results || []).find((x) => x.previewUrl && x.kind === "song");
+  if (!r) throw new Error(`Couldn't find "${query}" on Apple Music. Try adding the artist name.`);
+  const id = `am:${r.trackId}`;
+  if (!songs.has(id)) {
+    status(`Listening to "${r.trackName}" by ${r.artistName}…`);
+    const res = await fetch(r.previewUrl);
+    if (!res.ok) throw new Error("Apple's preview for that song isn't available.");
+    const emb = await embedAudio(await res.arrayBuffer());
+    await saveSong({
+      id, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
+      artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl, appleUrl: r.trackViewUrl, emb,
+    });
+    updateStat();
+  }
+  picked = [id];
+  renderPicked();
+  $("libSearch").value = "";
+  $("suggest").classList.add("hidden");
+  status(`Picked "${r.trackName}" by ${r.artistName}. Searching…`);
+  return id;
+}
 function renderPicked() {
   const box = $("picked");
   box.textContent = "";
@@ -340,15 +377,25 @@ const status = (m, err) => { $("findStatus").textContent = m; $("findStatus").cl
 let finding = false;
 $("find").addEventListener("click", async () => {
   if (finding) return;
-  if (!songs.size) return status("Your library is empty. Add some artists below first.", true);
   let target, exclude = new Set(), excludeArtists = new Set();
   finding = true; $("find").disabled = true;
   try {
     if (tab === "lib") {
-      if (!picked.length) throw new Error("Pick at least one song from your library.");
+      // Text still in the search box means the person wants that song: use it, not an older pick.
+      const typed = $("libSearch").value.trim();
+      if (typed) {
+        const q = norm(typed);
+        const hit = [...songs.values()].find((s) => norm(`${s.title} ${s.artist}`) === q || norm(s.title) === q);
+        if (hit) { picked = [hit.id]; renderPicked(); $("libSearch").value = ""; $("suggest").classList.add("hidden"); }
+        else await addFromApple(typed);
+      }
+      if (!picked.length) throw new Error("Type a song (and artist) to search from.");
+      if (songs.size < 2) throw new Error("Add some artists to your library below so there are songs to compare with.");
       target = average(picked.map((id) => songs.get(id).emb));
       picked.forEach((id) => exclude.add(id));
       if ($("newArtists").checked) picked.forEach((id) => excludeArtists.add(norm(songs.get(id).artist)));
+    } else if (!songs.size) {
+      throw new Error("Your library is empty. Add some artists below first.");
     } else if (tab === "file") {
       if (!seedFile) throw new Error("Choose a song file first.");
       status("Listening to your file…");
@@ -467,7 +514,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=6", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=7", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
