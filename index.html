@@ -61,6 +61,9 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .opts label{display:inline-flex;gap:8px;align-items:center;font-weight:400;margin:0}
 .opts select{width:auto}
 #findStatus{color:var(--mute);margin:12px 0 0;min-height:1.4em}
+.findrow{display:flex;gap:10px;margin-top:16px}
+.findrow #find{flex:1}
+#cancelFind,#cancelExplain{border-color:var(--hot);color:var(--hot)}
 .err{color:var(--hot)!important}
 </style>
 <main class="wrap">
@@ -94,7 +97,10 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   <div class="opts">
     <span>You'll get 10 songs: 3 from artists you listen to and 7 from new artists, never more than 2 by the same artist.</span>
   </div>
-  <button class="main" id="find" style="width:100%;margin-top:16px">Find similar songs</button>
+  <div class="findrow">
+    <button class="main" id="find">Find similar songs</button>
+    <button id="cancelFind" class="hidden">Cancel</button>
+  </div>
   <p id="findStatus" role="status"></p>
 </section>
 
@@ -119,7 +125,10 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <section id="results" class="hidden">
   <div class="rhead">
     <h2>Sounds like it</h2>
-    <button id="explain">Explain these picks</button>
+    <div class="findrow" style="margin:0">
+      <button id="explain">Explain these picks</button>
+      <button id="cancelExplain" class="hidden">Cancel</button>
+    </div>
   </div>
   <p id="explainSummary" class="hidden"></p>
   <p id="explainStatus" class="hint" role="status"></p>
@@ -162,6 +171,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Previews and song info come from Apple's public search. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>

@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=9", { type: "module" });
+  worker = new Worker("worker.js?v=10", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -102,6 +102,18 @@ function warmUp() {
     warm = ask("load").then(() => { $("modelBar").classList.add("hidden"); }).catch(() => { $("modelText").textContent = "The listening AI couldn't start in this browser. Try Chrome or Edge."; });
   }
   return warm;
+}
+
+// Cancelling: stop the AI right away by shutting its worker down, then start a fresh one in the background.
+class Cancelled extends Error { constructor() { super("Cancelled"); this.cancelled = true; } }
+const isCancel = (e) => !!(e && e.cancelled);
+function check(job) { if (job && job.cancelled) throw new Cancelled(); }
+function resetAudioWorker() {
+  if (worker) { worker.terminate(); worker = null; }
+  for (const p of pending.values()) p.reject(new Cancelled());
+  pending.clear(); fileProgress.clear(); warm = null;
+  $("modelBar").classList.add("hidden");
+  setTimeout(warmUp, 300);
 }
 
 /* ---------- audio ---------- */
@@ -207,6 +219,7 @@ $("addArtists").addEventListener("click", async () => {
           added++;
           updateStat();
         } catch (e) {
+          if (stopFlag) break;
           if (e instanceof TypeError && !corsHit) {
             corsHit = true;
             log("This browser blocked downloading Apple's previews. You can still add your own music files below.", true);
@@ -218,10 +231,14 @@ $("addArtists").addEventListener("click", async () => {
   } finally {
     adding = false;
     $("addArtists").disabled = false; $("stopAdd").classList.add("hidden");
-    log(`Done. Added ${added} song${added === 1 ? "" : "s"}.`);
+    log(stopFlag && !corsHit ? `Stopped. Kept the ${added} song${added === 1 ? "" : "s"} already added.` : `Done. Added ${added} song${added === 1 ? "" : "s"}.`);
   }
 });
-$("stopAdd").addEventListener("click", () => { stopFlag = true; log("Stopping after this song…"); });
+$("stopAdd").addEventListener("click", () => {
+  if (!adding) return;
+  stopFlag = true;
+  resetAudioWorker();
+});
 
 $("ownFiles").addEventListener("change", async (e) => {
   const files = [...e.target.files];
@@ -409,13 +426,14 @@ function pickResults(target, exclude) {
 
 /* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
 const DISCOVER_ARTISTS = 10, SONGS_PER_NEW = 2;
-async function discoverFrom(seedArtists) {
+async function discoverFrom(seedArtists, job) {
   const mine = myArtists();
   for (const artist of seedArtists.slice(0, 3)) {
     const key = "crate.disc." + norm(artist);
     let done = false;
     try { done = !!localStorage.getItem(key); } catch {}
     if (done) continue;
+    check(job);
     let related = [];
     try {
       status(`Finding artists related to ${artist}…`);
@@ -425,19 +443,23 @@ async function discoverFrom(seedArtists) {
       if (!hit) continue;
       const rel = await jsonp(`https://api.deezer.com/artist/${hit.id}/related?limit=40&output=jsonp`);
       related = (rel.data || []).map((a) => a.name).filter((n) => !mine.has(norm(n)));
-    } catch { continue; } // discovery is a bonus; never block the search on it
+      check(job);
+    } catch (e) { if (isCancel(e)) throw e; continue; } // discovery is a bonus; never block the search on it
     const have = new Set([...songs.values()].map((s) => norm(s.artist)));
     const todo = related.filter((n) => !have.has(norm(n))).slice(0, DISCOVER_ARTISTS);
     let k = 0;
     for (const name of todo) {
+      check(job);
       k++;
       status(`Discovering new artists like ${artist}: listening to ${name} (${k} of ${todo.length})…`);
       try {
         const list = await findArtistSongs(name, SONGS_PER_NEW);
         for (const r of list) {
+          check(job);
           const id = `am:${r.trackId}`;
           if (songs.has(id)) continue;
           const res = await fetch(r.previewUrl);
+          check(job);
           if (!res.ok) continue;
           const emb = await embedAudio(await res.arrayBuffer());
           await saveSong({
@@ -446,7 +468,7 @@ async function discoverFrom(seedArtists) {
           });
         }
         updateStat();
-      } catch {}
+      } catch (e) { if (isCancel(e)) throw e; }
     }
     try { localStorage.setItem(key, String(Date.now())); } catch {}
   }
@@ -454,11 +476,12 @@ async function discoverFrom(seedArtists) {
 
 /* ---------- searching ---------- */
 const status = (m, err) => { $("findStatus").textContent = m; $("findStatus").classList.toggle("err", !!err); };
-let finding = false;
+let finding = false, findJob = null;
 $("find").addEventListener("click", async () => {
   if (finding) return;
   let target, exclude = new Set();
-  finding = true; $("find").disabled = true;
+  const job = (findJob = { cancelled: false });
+  finding = true; $("find").disabled = true; $("cancelFind").classList.remove("hidden");
   try {
     if (tab === "lib") {
       // Text still in the search box means the person wants that song: use it, not an older pick.
@@ -468,23 +491,26 @@ $("find").addEventListener("click", async () => {
         const hit = [...songs.values()].find((s) => norm(`${s.title} ${s.artist}`) === q || norm(s.title) === q);
         if (hit) { picked = [hit.id]; renderPicked(); $("libSearch").value = ""; $("suggest").classList.add("hidden"); }
         else await addFromApple(typed);
+        check(job);
       }
       if (!picked.length) throw new Error("Type a song (and artist) to search from.");
       if (songs.size < 2) throw new Error("Add some artists to your library below so there are songs to compare with.");
       target = average(picked.map((id) => songs.get(id).emb));
       picked.forEach((id) => exclude.add(id));
-      await discoverFrom([...new Set(picked.map((id) => songs.get(id).artist))]);
+      await discoverFrom([...new Set(picked.map((id) => songs.get(id).artist))], job);
     } else if (!songs.size) {
       throw new Error("Your library is empty. Add some artists below first.");
     } else if (tab === "file") {
       if (!seedFile) throw new Error("Choose a song file first.");
       status("Listening to your file…");
       target = await embedAudio(await seedFile.arrayBuffer());
+      check(job);
     } else {
       const text = $("desc").value.trim();
       if (!text) throw new Error("Describe the sound you're after.");
       status("Reading your description…");
       target = await ask("text", { text });
+      check(job);
     }
     const ranked = pickResults(target, exclude);
     lastSearch = { target, ranked, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
@@ -493,8 +519,15 @@ $("find").addEventListener("click", async () => {
     status(!ranked.length ? "No other songs to compare yet. Add more artists below." :
       `${nKnown} from artists you listen to, ${nNew} from new artists.` + (nNew < NEW_COUNT ? ` Crate couldn't find ${NEW_COUNT - nNew} more new artists yet; searching from more songs will grow the pool.` : ""), !ranked.length);
   } catch (e) {
-    status(e.message, true);
-  } finally { finding = false; $("find").disabled = false; }
+    if (isCancel(e) || job.cancelled) status("Search cancelled. Any new artists Crate already listened to are kept for next time.");
+    else status(e.message, true);
+  } finally { finding = false; $("find").disabled = false; $("cancelFind").classList.add("hidden"); }
+});
+$("cancelFind").addEventListener("click", () => {
+  if (!finding || !findJob) return;
+  findJob.cancelled = true;
+  resetAudioWorker();
+  status("Cancelling…");
 });
 
 let audioEl = null, playingBtn = null, lastSearch = null;
@@ -593,7 +626,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=9", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=10", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -611,15 +644,24 @@ function askLLM(payload) {
   });
 }
 
-let explaining = false;
+function resetLLM() {
+  if (llmWorker) { llmWorker.terminate(); llmWorker = null; }
+  for (const p of llmPending.values()) p.reject(new Cancelled());
+  llmPending.clear();
+  $("modelBar").classList.add("hidden");
+}
+let explaining = false, explainJob = null, explainPhase = "";
 $("explain").addEventListener("click", async () => {
   if (explaining || !lastSearch) return;
-  explaining = true; $("explain").disabled = true;
+  const job = (explainJob = { cancelled: false });
+  explaining = true; $("explain").disabled = true; $("cancelExplain").classList.remove("hidden");
   const st = $("explainStatus");
   st.classList.remove("err");
   try {
     st.textContent = "Working out what these songs share…";
+    explainPhase = "tags";
     const vecs = await getTagVecs();
+    check(job);
     const stats = libraryStats(vecs);
     const seedProf = traitProfile(vecs, stats, lastSearch.target);
     const seedTraits = topTags(seedProf, 5).map((x) => TAGS[x.i]);
@@ -639,7 +681,9 @@ $("explain").addEventListener("click", async () => {
       { role: "system", content: "You describe music for a discovery app in plain, vivid language. Use ONLY the sound traits you are given. Never state facts about artists, lyrics, history, popularity, or release dates. No hype words like 'amazing' or 'perfect'." },
       { role: "user", content: `The listener started from ${lastSearch.seedLabel}. Its strongest sound traits: ${seedTraits.join(", ")}.\n\nThe closest matches and the traits they share with it:\n${lines}\n\nIn ONE sentence of under 30 words, describe the sound that ties these songs to the listener's pick. Write only the sentence.\n/no_think` },
     ];
+    explainPhase = "writer";
     const res = await askLLM({ messages, hasGPU, maxTokens: 70 });
+    check(job);
     const sentence = (res.text || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*S\s*[:.\-]\s*/i, "").split("\n").map((x) => x.trim()).find((x) => x.length > 10);
     if (sentence) {
       sum.textContent = sentence.replace(/^["']|["']$/g, "");
@@ -648,9 +692,17 @@ $("explain").addEventListener("click", async () => {
       st.textContent = "The writing model's answer didn't come through cleanly, so these are the plain trait summaries.";
     }
   } catch (e) {
-    st.textContent = `Couldn't run the writing model on this device (${e.message}). The trait summaries above still apply.`;
-    st.classList.add("err");
-  } finally { explaining = false; $("explain").disabled = false; }
+    if (isCancel(e) || job.cancelled) { st.textContent = "Cancelled."; }
+    else {
+      st.textContent = `Couldn't run the writing model on this device (${e.message}). The trait summaries above still apply.`;
+      st.classList.add("err");
+    }
+  } finally { explaining = false; explainPhase = ""; $("explain").disabled = false; $("cancelExplain").classList.add("hidden"); }
+});
+$("cancelExplain").addEventListener("click", () => {
+  if (!explaining || !explainJob) return;
+  explainJob.cancelled = true;
+  if (explainPhase === "tags") resetAudioWorker(); else resetLLM();
 });
 
 /* ---------- start ---------- */
