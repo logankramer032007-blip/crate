@@ -4,9 +4,9 @@ import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transfo
 
 env.allowLocalModels = false;
 
-// Best first; smaller fallback for weaker devices.
+// Qwen3-0.6B: the 1.7B build is a single 1.4 GB file that runs browsers out of memory
+// even on 16 GB laptops, so the smaller model is the one that works for real visitors.
 const CANDIDATES = [
-  { id: "onnx-community/Qwen3-1.7B-ONNX", device: "webgpu", dtype: "q4f16" },
   { id: "onnx-community/Qwen3-0.6B-ONNX", device: "webgpu", dtype: "q4f16" },
   { id: "onnx-community/Qwen3-0.6B-ONNX", device: "wasm", dtype: "q4" },
 ];

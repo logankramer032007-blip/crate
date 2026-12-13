@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=3", { type: "module" });
+  worker = new Worker("worker.js?v=4", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -467,7 +467,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=3", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=4", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -507,7 +507,7 @@ $("explain").addEventListener("click", async () => {
     sum.classList.remove("hidden");
 
     const hasGPU = !!navigator.gpu;
-    st.textContent = hasGPU ? "Loading the writing model (about 1 GB the first time, then it's saved)…" : "This browser can't run the writing model quickly, so it uses a smaller one. This can take a minute.";
+    st.textContent = hasGPU ? "Loading the writing model (about 500 MB the first time, then it's saved)…" : "This browser can't run the writing model quickly, so it uses a smaller one. This can take a minute.";
     const lines = items.map((it) => `${it.n}. "${it.s.title}" by ${it.s.artist} — shared traits: ${it.traits.join(", ") || "similar overall sound"}`).join("\n");
     const messages = [
       { role: "system", content: "You write short, vivid, honest explanations of why songs sound alike, for a music discovery app. Use ONLY the sound traits you are given. Never state facts about artists, lyrics, history, popularity, or release dates. Never mention scores. No hype words like 'amazing' or 'perfect'." },
