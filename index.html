@@ -71,6 +71,9 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .opts label{display:inline-flex;gap:8px;align-items:center;font-weight:400;margin:0}
 .opts select{width:auto}
 #findStatus{color:var(--mute);margin:12px 0 0;min-height:1.4em}
+.under{margin-top:16px}
+.under input{width:100%;accent-color:var(--acc);height:44px;margin:0}
+.under .ends{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:-6px}
 .findrow{display:flex;gap:10px;margin-top:16px}
 .findrow #find{flex:1}
 #cancelFind,#cancelExplain{border-color:var(--hot);color:var(--hot)}
@@ -104,8 +107,13 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <input type="text" id="desc" placeholder="e.g. whispery female vocals, sparse reverb-soaked keys, late at night">
   </div>
 
+  <div class="under">
+    <label for="under">How underground? <span id="underLabel" class="hint"></span></label>
+    <input type="range" id="under" min="1" max="5" step="1" value="1">
+    <div class="ends"><span>Any size</span><span>Deep underground</span></div>
+  </div>
   <div class="opts">
-    <span>You'll get 5 artists new to you that fit the vibe, each with their songs ranked by how much you're likely to like them.</span>
+    <span>You'll get 5 artists new to you that fit the vibe, each with their songs ranked by how much you're likely to like them. Artist sizes come from Deezer fan counts.</span>
   </div>
   <div class="findrow">
     <button class="main" id="find">Find similar songs</button>
@@ -192,6 +200,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=16"></script>
 </body>
 </html>
