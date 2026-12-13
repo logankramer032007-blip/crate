@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=22", { type: "module" });
+  worker = new Worker("worker.js?v=23", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -936,15 +936,20 @@ function makeScorer(target, exclude, desc) {
   const A = spread(all.map((s) => dot(target, s.emb)));
   const T = taste ? spread(all.map((s) => dot(taste, s.emb))) : null;
   const D = desc ? spread(all.map((s) => descScoreOf(desc.weights, profFor(s)))) : null;
-  return (s) => {
+  const X = desc?.textEmb ? spread(all.map((s) => dot(desc.textEmb, s.emb))) : null;
+  const scorer = (s) => {
     const sim = dot(target, s.emb);
     const za = (sim - A.m) / A.sd;
     const zt = taste ? (dot(taste, s.emb) - T.m) / T.sd : 0;
     const prof = profFor(s);
     const zd = desc ? (descScoreOf(desc.weights, prof) - D.m) / D.sd : 0;
-    const mix = desc ? 0.55 * za + 0.35 * zd + 0.1 * zt : (taste ? 0.85 * za + 0.15 * zt : za);
-    return { sim, prof, score: A.m + A.sd * mix };
+    const zx = X ? (dot(desc.textEmb, s.emb) - X.m) / X.sd : zd;
+    // Sound match 40%, fits the breakdown 30%, matches the written description 20%, your taste 10%.
+    const mix = desc ? 0.4 * za + 0.3 * zd + 0.2 * zx + 0.1 * zt : (taste ? 0.85 * za + 0.15 * zt : za);
+    return { sim, prof, fit: desc ? (zd + zx) / 2 : 0, score: A.m + A.sd * mix };
   };
+  scorer.scale = A.sd;
+  return scorer;
 }
 function groupFor(key, scorer, exclude) {
   const list = [...songs.values()].filter((s) => !exclude.has(s.id) && primaryArtist(s.artist) === key)
@@ -956,15 +961,22 @@ function groupFor(key, scorer, exclude) {
   const best = list[0].score;
   const keep = list.filter((x, i) => i === 0 || x.score >= best - SONG_GAP).slice(0, SONGS_MAX);
   const top = list.slice(0, 2);
-  return { key, name, songs: keep, heard: list.length, score: top.reduce((a, x) => a + x.score, 0) / top.length };
+  return { key, name, songs: keep, heard: list.length, score: top.reduce((a, x) => a + x.score, 0) / top.length, fit: top.reduce((a, x) => a + (x.fit || 0), 0) / top.length };
 }
-async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null) {
+async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, skip = new Set()) {
   const mine = myArtists(), scorer = makeScorer(target, exclude, desc);
   const keys = [...new Set([...songs.values()].filter((s) => !exclude.has(s.id)).map((s) => primaryArtist(s.artist)))]
-    .filter((k) => k && !seedKeys.has(k));
+    .filter((k) => k && !seedKeys.has(k) && !skip.has(k));
+  // Artists you've already been shown slide down a bit each time, so repeat searches bring new names.
+  const rank = (g) => g.score - (g.isNew ? scorer.scale * 0.35 * Math.min(3, shownBefore[g.key] || 0) : 0);
   const groups = keys.map((k) => groupFor(k, scorer, exclude)).filter(Boolean).map((g) => ({ ...g, isNew: !mine.has(g.key) }))
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => rank(b) - rank(a));
   let fresh = groups.filter((g) => g.isNew);
+  // Drop artists that clash with the description, as long as enough others are left.
+  if (desc) {
+    const fits = fresh.filter((g) => g.fit > -0.15);
+    if (fits.length >= ARTISTS + 3) fresh = fits;
+  }
   let shortBy = 0;
   if (lvl.max !== Infinity) {
     await lookupFans(fresh.slice(0, 25).map((g) => g.name));
@@ -977,7 +989,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null) {
   // New artists first; only fall back to artists you know if there aren't 10 new ones yet.
   const out = fresh.slice(0, ARTISTS);
   for (const g of groups) { if (out.length >= ARTISTS) break; if (!g.isNew) out.push(g); }
-  return { groups: out.sort((a, b) => b.score - a.score), scorer, shortBy };
+  return { groups: out.sort((a, b) => rank(b) - rank(a)), scorer, shortBy };
 }
 // Listen to more songs by each chosen artist, re-ranking their lists as new songs come in.
 async function deepen(state, job) {
@@ -1100,6 +1112,125 @@ async function discoverFrom(seedArtists, job, lvl = ANY) {
   }
 }
 
+/* ---------- finding artists from the description itself ---------- */
+// Listen to one song from each of these Deezer tracks' artists, skipping artists Crate already knows.
+async function listenToTracks(tracks, job, label, max) {
+  const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
+  const mine = myArtists();
+  const seen = new Set(), todo = [];
+  for (const t of tracks) {
+    const k = primaryArtist(t.artist?.name || "");
+    if (!k || have.has(k) || mine.has(k) || seen.has(k) || !t.preview) continue;
+    seen.add(k); todo.push(t);
+    if (todo.length >= max) break;
+  }
+  let n = 0;
+  for (const t of todo) {
+    check(job);
+    n++;
+    status(`${label}: listening to ${t.artist.name} (${n} of ${todo.length})…`);
+    try {
+      const res = await fetch(t.preview);
+      check(job);
+      if (!res.ok) continue;
+      const emb = await embedAudio(await res.arrayBuffer());
+      check(job);
+      await saveSong({ ...fromDeezer(t), discovered: true, emb });
+    } catch (e) { if (isCancel(e)) throw e; }
+  }
+  updateStat();
+  return todo.length;
+}
+// Turn the breakdown into searches people actually name playlists after: styles, mood + style, the moment it fits.
+function descQueries(profile) {
+  const top = (cat, n) => strongest(profile, cat, n, 1, 0.3).map((t) => t.w);
+  const [s1, s2] = top("style", 2), [m1] = top("mood", 1), [set1] = top("setting", 1), [v1] = top("vocals", 1);
+  const moodWord = (m1 || "").split(/[ ,]/)[0];
+  const q = [s1, moodWord && s1 ? `${moodWord} ${s1}` : "", s2, set1 ? set1.replace(/^(a|an|the) /, "").replace(/-/g, " ") : "",
+    s1 && s2 ? `${s1} ${s2}` : "", v1 && /falsetto|whisper|drawl|shouted|harmon/.test(v1) && s1 ? `${s1} ${v1.split(" ").slice(-2).join(" ")}` : ""];
+  return [...new Set(q.filter(Boolean))].slice(0, 5);
+}
+// Method 1: search Deezer's human-made playlists for the description and listen to new artists on them.
+async function discoverByDescription(profile, job, lvl) {
+  const queries = descQueries(profile);
+  const counts = new Map(), byArtist = new Map();
+  for (const q of queries) {
+    check(job);
+    status(`Searching playlists for "${q}"…`);
+    try {
+      const pl = await jsonp(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(q)}&limit=3&output=jsonp`);
+      for (const p of (pl.data || []).slice(0, 2)) {
+        const tr = await jsonp(`https://api.deezer.com/playlist/${p.id}/tracks?limit=60&output=jsonp`);
+        for (const t of tr.data || []) {
+          const k = primaryArtist(t.artist?.name || "");
+          if (!k || !t.preview) continue;
+          counts.set(k, (counts.get(k) || 0) + 1);
+          if (!byArtist.has(k)) byArtist.set(k, t);
+        }
+      }
+    } catch (e) { if (isCancel(e)) throw e; }
+  }
+  // Artists on several matching playlists first; a little shuffle so each search brings fresh faces.
+  let ranked = [...byArtist.entries()].map(([k, t]) => ({ k, t, c: counts.get(k) + Math.random() * 0.9 })).sort((a, b) => b.c - a.c);
+  const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
+  ranked = ranked.filter((x) => !have.has(x.k)).slice(0, 40);
+  if (lvl.max !== Infinity) {
+    status("Checking how big the playlist artists are…");
+    await lookupFans(ranked.map((x) => x.t.artist.name));
+    ranked = ranked.filter((x) => fitsLevel(x.k, lvl));
+  }
+  return listenToTracks(ranked.map((x) => x.t), job, "Finding artists that fit the description", 14);
+}
+// Method 2: follow the vibe outward from the best new matches to the artists related to them.
+async function snowball(groups, job, lvl) {
+  const seeds = groups.filter((g) => g.isNew).slice(0, 3);
+  const pool = [];
+  for (const g of seeds) {
+    const key = "crate.snow." + g.key + (lvl.max === Infinity ? "" : ".b" + Math.round(Math.log10(lvl.max) * 4));
+    try { if (localStorage.getItem(key)) continue; } catch {}
+    check(job);
+    status(`Following the trail from ${g.name}…`);
+    try {
+      const found = await jsonp(`https://api.deezer.com/search/artist?q=${encodeURIComponent(g.name)}&limit=5&output=jsonp`);
+      const hit = (found.data || []).find((a) => primaryArtist(a.name) === g.key) || (found.data || [])[0];
+      if (!hit) continue;
+      const rel = await jsonp(`https://api.deezer.com/artist/${hit.id}/related?limit=20&output=jsonp`);
+      for (const a of rel.data || []) { noteFans(a.name, a.nb_fan); if (a.nb_fan <= lvl.max) pool.push(a); }
+      try { localStorage.setItem(key, "1"); } catch {}
+    } catch (e) { if (isCancel(e)) throw e; }
+  }
+  saveFans();
+  const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
+  const names = [...new Map(pool.filter((a) => !have.has(primaryArtist(a.name))).map((a) => [primaryArtist(a.name), a.name])).values()].slice(0, 8);
+  let n = 0;
+  for (const name of names) {
+    check(job);
+    n++;
+    status(`Following the trail: listening to ${name} (${n} of ${names.length})…`);
+    try {
+      const list = await findArtistSongs(name, 1);
+      for (const r of list) {
+        check(job);
+        if (songs.has(r.id)) continue;
+        const res = await fetch(r.previewUrl);
+        if (!res.ok) continue;
+        const emb = await embedAudio(await res.arrayBuffer());
+        check(job);
+        await saveSong({ ...r, discovered: true, emb });
+      }
+    } catch (e) { if (isCancel(e)) throw e; }
+  }
+  updateStat();
+  return names.length;
+}
+// Method 5: remember who you've been shown, so repeat searches surface new artists.
+let shownBefore = {};
+try { shownBefore = JSON.parse(localStorage.getItem("crate.shown")) || {}; } catch {}
+function noteShown(groups) {
+  for (const g of groups) shownBefore[g.key] = (shownBefore[g.key] || 0) + 1;
+  try { localStorage.setItem("crate.shown", JSON.stringify(shownBefore)); } catch {}
+}
+
 /* ---------- searching ---------- */
 const status = (m, err) => { $("findStatus").textContent = m; $("findStatus").classList.toggle("err", !!err); };
 let finding = false, findJob = null, findRun = null;
@@ -1161,10 +1292,28 @@ $("find").addEventListener("click", async () => {
     const seedKeys = new Set(tab === "lib" ? picked.map((id) => primaryArtist(songs.get(id).artist)) : []);
     const lvl = levelNow();
     let desc = null;
-    if (descProfile) { const vecs = await getTraitVecs(); desc = { vecs, stats: traitStats(vecs), weights: descWeights(descProfile), many: tab === "lib" && picked.length > 1 }; }
-    const { groups, scorer, shortBy } = await pickArtists(target, exclude, seedKeys, lvl, desc);
+    if (descProfile) {
+      if (tab !== "text") await discoverByDescription(descProfile, job, lvl);
+      check(job);
+      const vecs = await getTraitVecs();
+      const sentence = descWeights(descProfile).filter((x) => x.z > 0).slice(0, 7).map((x) => ALL_TRAITS[x.i].p).join(", ");
+      let textEmb = null;
+      try { status("Matching songs against the written description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
+      check(job);
+      traitStatsCache = null;
+      desc = { vecs, stats: traitStats(vecs), weights: descWeights(descProfile), textEmb, many: tab === "lib" && picked.length > 1 };
+    }
+    let { groups, scorer, shortBy } = await pickArtists(target, exclude, seedKeys, lvl, desc);
     check(job);
-    const state = { groups, scorer, exclude, desc, isText: tab === "text" };
+    if (desc && groups.length) {
+      // Follow the best new matches outward, then pick again with the bigger pool.
+      const added = await snowball(groups, job, lvl);
+      check(job);
+      if (added) { traitStatsCache = null; desc.stats = traitStats(desc.vecs); ({ groups, scorer, shortBy } = await pickArtists(target, exclude, seedKeys, lvl, desc)); }
+      check(job);
+    }
+    noteShown(groups);
+    const state = { groups, scorer, exclude, desc, target, seedKeys, lvl, skip: new Set(), isText: tab === "text" };
     lastSearch = { target, state, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
     renderResults(state);
     if (!groups.length) throw new Error("No other artists to compare yet. Add more artists below.");
@@ -1184,6 +1333,28 @@ $("find").addEventListener("click", async () => {
     if (findJob === job) { finding = false; $("cancelFind").classList.add("hidden"); }
     done();
   }
+});
+// Show the next 10 closest artists, leaving out the ones already shown for this search.
+$("moreArtists").addEventListener("click", async () => {
+  if (!lastSearch || finding) return;
+  const st = lastSearch.state;
+  if (!st.target) return;
+  st.groups.forEach((g) => st.skip.add(g.key));
+  const job = (findJob = { cancelled: false });
+  finding = true; $("cancelFind").classList.remove("hidden"); $("moreArtists").disabled = true;
+  try {
+    const { groups } = await pickArtists(st.target, st.exclude, st.seedKeys, st.lvl, st.desc, st.skip);
+    if (!groups.length) { status("You've seen every artist Crate has found for this vibe. Press Find again to go looking for more.", true); return; }
+    st.groups = groups;
+    noteShown(groups);
+    renderResults(st);
+    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    job.shown = true;
+    await deepen(st, job);
+    status(`${groups.length} more artists for this vibe. Shown ${st.skip.size + groups.length} so far.`);
+  } catch (e) {
+    if (isCancel(e) || job.cancelled) status("Stopped. Showing what Crate has so far."); else status(e.message, true);
+  } finally { if (findJob === job) { finding = false; $("cancelFind").classList.add("hidden"); } $("moreArtists").disabled = false; }
 });
 $("cancelFind").addEventListener("click", () => {
   if (!finding || !findJob) return;
@@ -1321,7 +1492,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=22", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=23", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
