@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=20", { type: "module" });
+  worker = new Worker("worker.js?v=21", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -535,7 +535,7 @@ const VOCAB = {
     ["romantic sensual music", "romantic and sensual"], ["angry aggressive music", "angry and aggressive"],
     ["calm peaceful relaxing music", "calm and peaceful"], ["anxious tense music", "tense and restless"],
     ["playful quirky fun music", "playful and quirky"], ["hopeful warm music", "hopeful and warm"],
-    ["lonely isolated music", "lonely"], ["confident swaggering music", "confident, with swagger"],
+    ["lonely isolated music", "lonely"], ["confident swaggering music", "swaggering and confident"],
     ["euphoric ecstatic music", "euphoric"], ["eerie haunting music", "eerie and haunting"],
     ["laid-back carefree music", "laid-back and carefree"], ["heartbroken emotional music", "heartbroken"],
     ["epic triumphant music", "epic and triumphant"], ["psychedelic trippy music", "trippy and psychedelic"],
@@ -563,33 +563,29 @@ const VOCAB = {
     ["classical orchestral music", "orchestral"], ["stoner rock", "stoner rock"], ["garage rock", "garage rock"],
   ],
   vocals: [
-    ["breathy whispered vocals", "breathy, whispered vocals"], ["soulful R&B vocals", "soulful R&B singing"],
-    ["airy falsetto vocals", "airy falsetto"], ["raw shouted vocals", "raw, shouted vocals"], ["soft female vocals", "soft female vocals"],
+    ["breathy whispered vocals", "breathy whispered vocals"], ["soulful R&B vocals", "soulful R&B singing"],
+    ["airy falsetto vocals", "airy falsetto"], ["raw shouted vocals", "raw shouted vocals"], ["soft female vocals", "soft female vocals"],
     ["powerful female vocals", "powerful female vocals"], ["soft male vocals", "soft male vocals"], ["deep male vocals", "a deep male voice"],
     ["layered vocal harmonies", "stacked vocal harmonies"], ["rapping", "rapping"], ["auto-tuned vocals", "auto-tuned vocals"],
-    ["laid-back drawling vocals", "a laid-back, drawling delivery"], ["nasal snarling vocals", "a nasal snarl"],
-    ["instrumental music with no vocals", "no vocals at all"], ["choir", "a choir"],
+    ["laid-back drawling vocals", "a laid-back drawl"], ["nasal snarling vocals", "a nasal snarl"],
+    ["instrumental music with no vocals", "no vocals at all"],
   ],
   instruments: [
-    ["distorted fuzzy electric guitars", "fuzzy, distorted guitars"], ["clean jangly electric guitars", "clean, jangly guitars"],
+    ["distorted fuzzy electric guitars", "fuzzy distorted guitars"], ["clean jangly electric guitars", "clean jangly guitars"],
     ["twinkly arpeggiated guitars", "twinkly guitar arpeggios"], ["acoustic guitar", "acoustic guitar"],
     ["heavy bass guitar riff", "a heavy bass riff"], ["deep 808 bass", "deep 808 bass"], ["piano", "piano"],
     ["electric piano rhodes", "Rhodes electric piano"], ["warm analog synths", "warm analog synths"],
     ["string section violins", "strings"], ["brass horns", "horns"], ["saxophone", "saxophone"],
     ["live rock drums", "live drums"], ["trap hi-hats", "rattling trap hi-hats"], ["drum machine", "a drum machine"],
-    ["organ", "organ"], ["slide guitar", "slide guitar"], ["banjo", "banjo"], ["sampled soul loops", "sampled soul loops"],
+    ["organ", "organ"], ["banjo", "banjo"], ["sampled soul loops", "sampled soul loops"],
   ],
   production: [
     ["reverb-drenched atmospheric production", "reverb-soaked and atmospheric"], ["sparse minimal arrangement", "sparse and minimal"],
-    ["warm lo-fi tape sound", "warm and lo-fi, like tape"], ["polished glossy radio production", "polished and glossy"],
+    ["warm lo-fi tape sound", "warm and lo-fi like old tape"], ["polished glossy radio production", "polished and glossy"],
     ["wall of sound dense layers", "a dense wall of sound"], ["raw live garage recording", "raw and live-sounding"],
     ["crisp modern production", "crisp and modern"], ["muddy murky mix", "murky and smeared"],
     ["heavily compressed punchy loud mix", "punchy and loud"], ["spacious open mix", "open and spacious"],
-    ["vinyl crackle", "dusty, with vinyl crackle"], ["glitchy chopped electronic production", "glitchy and chopped-up"],
-  ],
-  era: [
-    ["1960s music", "1960s"], ["1970s music", "1970s"], ["1980s music", "1980s"], ["1990s music", "1990s"],
-    ["2000s music", "2000s"], ["2010s music", "2010s"], ["modern 2020s music", "current"],
+    ["vinyl crackle", "dusty with vinyl crackle"], ["glitchy chopped electronic production", "glitchy and chopped-up"],
   ],
   setting: [
     ["music for a late night drive", "a late-night drive"], ["summer beach day music", "a summer day at the beach"],
@@ -633,7 +629,20 @@ function traitStats(vecs) {
   traitStatsCache = { n, vecs, stats };
   return stats;
 }
-const profileOf = (emb, vecs, stats) => vecs.map((tv, i) => (dot(emb, tv) - stats[i].mean) / stats[i].sd);
+// Two views mixed: how this song compares with every other song on a trait, and which traits in a
+// category (say, which style) fit this song best. Either alone gets fooled; together they're steadier.
+const CAT_IDX = CATS.map((c) => ALL_TRAITS.map((t, i) => i).filter((i) => ALL_TRAITS[i].c === c));
+function profileOf(emb, vecs, stats) {
+  const raw = vecs.map((tv) => dot(emb, tv));
+  const out = new Array(raw.length);
+  for (const idx of CAT_IDX) {
+    const r = idx.map((i) => raw[i]);
+    const m = r.reduce((a, b) => a + b, 0) / r.length;
+    const sd = Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / r.length) || 1;
+    for (const i of idx) out[i] = 0.6 * ((raw[i] - stats[i].mean) / stats[i].sd) + 0.4 * ((raw[i] - m) / sd);
+  }
+  return out;
+}
 
 // Measured straight from the audio: tempo, loudness, how much it swings between quiet and loud.
 async function decodeMono(arrayBuffer) {
@@ -675,6 +684,25 @@ function measureAudio(mono) {
   return { bpm, loud: Math.round(loud), swing: Math.round(swing) };
 }
 
+// Deezer preview links expire after a while; ask Deezer for a fresh one when that happens.
+async function freshPreview(s) {
+  if (!String(s.id).startsWith("dz:")) return s.previewUrl;
+  try {
+    const t = await jsonp(`https://api.deezer.com/track/${s.id.slice(3)}?output=jsonp`);
+    if (t && t.preview) {
+      const cur = songs.get(s.id);
+      if (cur) await saveSong({ ...cur, previewUrl: t.preview });
+      s.previewUrl = t.preview;
+      return t.preview;
+    }
+  } catch {}
+  return s.previewUrl;
+}
+async function fetchPreview(s) {
+  let res = s.previewUrl ? await fetch(s.previewUrl).catch(() => null) : null;
+  if (!res || !res.ok) { const u = await freshPreview(s); res = u ? await fetch(u).catch(() => null) : null; }
+  return res && res.ok ? res.arrayBuffer() : null;
+}
 // Genre and year from Apple, when the song is in their catalog.
 async function songMeta(s) {
   if (s.genre !== undefined) return s;
@@ -698,11 +726,11 @@ const OPPOSITES = [
   ["calm and peaceful", "angry and aggressive"], ["calm and peaceful", "tense and restless"], ["laid-back and carefree", "tense and restless"],
   ["laid-back and carefree", "angry and aggressive"], ["lonely", "euphoric"], ["heartbroken", "euphoric"], ["heartbroken", "hopeful and warm"],
   ["heartbroken", "playful and quirky"], ["calm and peaceful", "epic and triumphant"],
-  ["sparse and minimal", "a dense wall of sound"], ["warm and lo-fi, like tape", "polished and glossy"], ["warm and lo-fi, like tape", "crisp and modern"],
+  ["sparse and minimal", "a dense wall of sound"], ["warm and lo-fi like old tape", "polished and glossy"], ["warm and lo-fi like old tape", "crisp and modern"],
   ["raw and live-sounding", "polished and glossy"], ["murky and smeared", "crisp and modern"], ["punchy and loud", "open and spacious"],
   ["sparse and minimal", "punchy and loud"],
-  ["soft female vocals", "powerful female vocals"], ["soft male vocals", "a deep male voice"], ["soft male vocals", "raw, shouted vocals"],
-  ["breathy, whispered vocals", "raw, shouted vocals"], ["fuzzy, distorted guitars", "clean, jangly guitars"],
+  ["soft female vocals", "powerful female vocals"], ["soft male vocals", "a deep male voice"], ["soft male vocals", "raw shouted vocals"],
+  ["breathy whispered vocals", "raw shouted vocals"], ["fuzzy distorted guitars", "clean jangly guitars"],
   ["a summer day at the beach", "a rainy afternoon"], ["a party", "winding down to sleep"], ["a workout", "winding down to sleep"],
   ["a party", "being alone with your thoughts"], ["a workout", "studying or focusing"],
 ];
@@ -728,23 +756,22 @@ function composeBreakdown(s, profile, m) {
   const energy = strongest(profile, "energy", 1, 1, 0.6, m?.bpm >= 120 ? slowWords : m?.bpm && m.bpm < 90 ? fastWords : []);
   const vox = strongest(profile, "vocals", 2), inst = strongest(profile, "instruments", 3);
   const prod = strongest(profile, "production", 2, 1, 0.6, m && m.loud < -14 ? ["punchy and loud"] : m && m.loud > -9 ? ["open and spacious", "sparse and minimal"] : []);
-  const era = strongest(profile, "era", 1), set = strongest(profile, "setting", 2);
+  const set = strongest(profile, "setting", 2);
   const noVox = vox[0]?.w === "no vocals at all";
   const tempoWord = m?.bpm ? `${m.bpm < 80 ? "unhurried" : m.bpm < 105 ? "easy-rolling" : m.bpm < 130 ? "steady, driving" : "quick"} pace of about ${m.bpm} BPM` : `${energy[0].w} pace`;
   const loudWord = !m ? "" : m.loud > -9 ? "It's mastered loud and dense, hitting hard the whole way through" : m.loud > -14 ? "It sits at a comfortable, full volume" : "It's mixed quiet and roomy, leaving lots of space";
   const swingWord = !m ? "" : m.swing > 16 ? ", with big swings between quiet and loud moments." : m.swing < 9 ? ", staying level rather than building and dropping." : ", with some natural rise and fall.";
-  const meta = [s.year, s.genre].filter(Boolean);
   const sections = [
-    ["Overview", `"${s.title}" by ${s.artist}${meta.length ? ` (${meta.join(", ")})` : ""} lands mostly in ${listWords(style.map((x) => x.w))}, with a ${era[0].w} feel. It moves at a ${tempoWord}, and the overall energy reads as ${energy[0].w}.`],
+    ["Overview", `"${s.title}" by ${s.artist}${s.year && s.genre ? `, a ${s.year} release filed under ${s.genre},` : s.year ? `, released in ${s.year},` : s.genre ? `, filed under ${s.genre},` : ""} sounds mostly like ${listWords(style.map((x) => x.w))}. It moves at a ${tempoWord}, and the overall energy reads as ${energy[0].w}.`],
     ["Mood", `${cap(listWords(mood.map((x) => x.w)))}. That's the emotional center of the track, and it's the first thing Crate looks for in a match.`],
     ["Vocals", noVox ? "It's instrumental, so the instruments and texture carry all of the feeling." : `${cap(listWords(vox.map((x) => x.w)))} ${vox.length > 1 ? "lead" : "leads"} the song.`],
     ["Instruments", `Built around ${listWords(inst.map((x) => x.w))}.`],
-    ["Production", `The sound is ${listWords(prod.map((x) => x.w))}. ${loudWord}${swingWord}`.trim()],
+    ["Production", `It's ${listWords(prod.map((x) => x.w))}. ${loudWord}${swingWord}`.trim()],
     ["Where it fits", `It feels made for ${listWords(set.map((x) => x.w))}.`],
-    ["Why you might like it", `The pull here is the mix of ${listWords([mood[0].w, style[0].w, (noVox ? inst[0] : vox[0]).w])}${prod[0] ? `, wrapped in a sound that's ${prod[0].w}` : ""}. Crate will look for songs that hit that same combination, not just the same genre.`],
+    ["Why you might like it", `The pull here is the mix of ${listWords([mood[0].w, style[0].w, (noVox ? inst[0] : vox[0]).w])}${prod[0] ? `, with a production that's ${prod[0].w}` : ""}. Crate will look for songs that hit that same combination, not just the same genre.`],
   ];
   const keys = [mood[0], mood[1], style[0], vox[0], inst[0], prod[0], set[0]].filter(Boolean);
-  return { sections, keys: [...new Map(keys.map((k) => [k.i, k])).values()].map((k) => k.w), facts: { mood, energy, style, vox, inst, prod, era, set, m } };
+  return { sections, keys: [...new Map(keys.map((k) => [k.i, k])).values()].map((k) => k.w), facts: { mood, energy, style, vox, inst, prod, set, m, year: s.year } };
 }
 
 const breakdowns = new Map(); // song id -> Promise<{sections, keys, profile, facts, review?}>
@@ -759,7 +786,7 @@ function describeSong(id, audioSource) {
     let m = s.measure || null;
     if (!m) {
       try {
-        const buf = audioSource ? await audioSource.arrayBuffer() : s.previewUrl ? await (await fetch(s.previewUrl)).arrayBuffer() : null;
+        const buf = audioSource ? await audioSource.arrayBuffer() : await fetchPreview(s);
         if (buf) m = measureAudio(await decodeMono(buf));
       } catch {}
     }
@@ -862,7 +889,7 @@ function writeReview(b, body, btn) {
     const f = b.facts;
     const facts = [
       `Song: "${b.title}" by ${b.artist}`,
-      `Style: ${f.style.map((x) => x.w).join(", ")}; ${f.era[0].w} feel`,
+      `Style: ${f.style.map((x) => x.w).join(", ")}${f.year ? `; released ${f.year}` : ""}`,
       `Mood: ${f.mood.map((x) => x.w).join(", ")}`,
       `Energy: ${f.energy.map((x) => x.w).join(", ")}${f.m?.bpm ? `, about ${f.m.bpm} BPM` : ""}`,
       `Vocals: ${f.vox.map((x) => x.w).join(", ")}`,
@@ -1224,7 +1251,7 @@ function renderResults(state) {
       row.append(num, txt);
       if (x.s.previewUrl) {
         const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${x.s.title}`);
-        b.addEventListener("click", () => togglePlay(x.s.previewUrl, b));
+        b.addEventListener("click", () => togglePlay(x.s, b));
         row.append(b);
       }
       list.append(row);
@@ -1233,13 +1260,20 @@ function renderResults(state) {
     ol.append(li);
   });
 }
-function togglePlay(url, btn) {
+function togglePlay(song, btn) {
   if (audioEl && playingBtn === btn && !audioEl.paused) { audioEl.pause(); btn.textContent = "▶"; return; }
   if (audioEl) audioEl.pause();
   if (playingBtn) playingBtn.textContent = "▶";
-  audioEl = new Audio(url); playingBtn = btn;
-  audioEl.play().then(() => (btn.textContent = "❚❚")).catch(() => (btn.textContent = "▶"));
-  audioEl.onended = () => (btn.textContent = "▶");
+  const start = (url, retry) => {
+    const a = (audioEl = new Audio(url)); playingBtn = btn;
+    a.play().then(() => (btn.textContent = "❚❚")).catch(async () => {
+      btn.textContent = "▶";
+      // An expired Deezer link: get a fresh one and try once more.
+      if (retry && audioEl === a) { const u = await freshPreview(song); if (u && u !== url && audioEl === a) start(u, false); }
+    });
+    a.onended = () => (btn.textContent = "▶");
+  };
+  start(song.previewUrl, true);
 }
 
 /* ---------- explaining picks: CLAP finds shared sound traits, a small open-source model words them ---------- */
@@ -1287,7 +1321,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=20", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=21", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
