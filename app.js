@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=17", { type: "module" });
+  worker = new Worker("worker.js?v=18", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -525,7 +525,9 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setSeedFile(e.dataTransfer.files[0]); });
 
 /* ---------- results: 10 artists that fit the vibe, each with their songs ranked ---------- */
-const ARTISTS = 10, SONGS_SHOWN = 6, SONGS_TO_HEAR = 6;
+const ARTISTS = 10, SONGS_MAX = 4, SONGS_TO_HEAR = 6;
+// Only keep an artist's songs that match the vibe almost as well as their best one (up to 4; often fewer).
+const SONG_GAP = 0.04;
 const primaryArtist = (name) => norm(String(name).split(/,|&| feat\.?| ft\.?| x | with /i)[0]);
 function myArtists() {
   return new Set([...songs.values()].filter((s) => !s.discovered).map((s) => primaryArtist(s.artist)));
@@ -543,8 +545,10 @@ function groupFor(key, scorer, exclude) {
   const names = {};
   list.forEach((x) => (names[x.s.artist.split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim()] = (names[x.s.artist.split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim()] || 0) + 1));
   const name = Object.entries(names).sort((a, b) => b[1] - a[1])[0][0];
+  const best = list[0].score;
+  const keep = list.filter((x, i) => i === 0 || x.score >= best - SONG_GAP).slice(0, SONGS_MAX);
   const top = list.slice(0, 2);
-  return { key, name, songs: list.slice(0, SONGS_SHOWN), score: top.reduce((a, x) => a + x.score, 0) / top.length };
+  return { key, name, songs: keep, heard: list.length, score: top.reduce((a, x) => a + x.score, 0) / top.length };
 }
 async function pickArtists(target, exclude, seedKeys, lvl = LEVELS[1]) {
   const mine = myArtists(), scorer = makeScorer(target, exclude);
@@ -572,7 +576,7 @@ async function deepen(state, job) {
   const { groups, scorer, exclude } = state;
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
-    if (g.songs.length >= SONGS_SHOWN) continue;
+    if (g.heard >= SONGS_TO_HEAR) continue;
     check(job);
     status(`Listening to more songs by ${g.name} (${i + 1} of ${groups.length})… Cancel to stop here.`);
     let list = [];
@@ -591,7 +595,7 @@ async function deepen(state, job) {
       } catch (e) { if (isCancel(e)) throw e; }
     }
     const fresh = groupFor(g.key, scorer, exclude);
-    if (fresh) Object.assign(g, { songs: fresh.songs, score: fresh.score });
+    if (fresh) Object.assign(g, { songs: fresh.songs, heard: fresh.heard, score: fresh.score });
     renderResults(state);
     updateStat();
   }
@@ -885,7 +889,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=17", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=18", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
