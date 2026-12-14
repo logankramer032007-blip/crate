@@ -70,7 +70,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=45", { type: "module" });
+  worker = new Worker("worker.js?v=46", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1369,7 +1369,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
     // in common, is dropped unless listeners or a shared producer vouch for it.
     const bonus = (g) => (g.genre == null ? (g.unknown ? -0.35 : -0.1) : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
     const clash = (g) => !vouched(g) && ((g.genre != null && g.genre < 0.1) || (g.era != null && g.era > 25 && (g.genre == null || g.genre < 0.2)));
-    const passed = [], checked = [];
+    const passed = [], checked = [], unsure = [];
     let k = 0;
     for (const g of fresh) {
       if (passed.length >= ARTISTS_WANTED + 8 || checked.length >= CHECK) break;
@@ -1382,11 +1382,15 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
       g.unknown = !info.failed && info.found === false; // MusicBrainz has never heard of this name
       g.adj = vouched(g) ? Math.max(0, scorer.scale * bonus(g)) : scorer.scale * bonus(g);
       checked.push(g);
-      if (!clash(g)) passed.push(g);
+      // MusicBrainz didn't answer in time (it limits how fast it can be asked): unchecked, so only used if needed.
+      if (info.failed && !vouched(g)) unsure.push(g);
+      else if (!clash(g)) passed.push(g);
     }
-    // Too few fit: top up with the closest of the rest, rather than show a short list.
-    const extra = checked.filter((g) => !passed.includes(g)).sort((a, b) => rank(b) - rank(a)).slice(0, Math.max(0, ARTISTS_WANTED - passed.length));
-    fresh = [...passed, ...extra].sort((a, b) => rank(b) - rank(a));
+    // Too few fit: top up with the unchecked ones, then the closest of the rest, rather than show a short list.
+    const need = (list) => list.sort((a, b) => rank(b) - rank(a)).slice(0, Math.max(0, ARTISTS_WANTED - passed.length));
+    const topUp = need(unsure);
+    const extra = need(checked.filter((g) => !passed.includes(g) && !unsure.includes(g))).slice(0, Math.max(0, ARTISTS_WANTED - passed.length - topUp.length));
+    fresh = [...passed, ...topUp, ...extra].sort((a, b) => rank(b) - rank(a));
   }
   // New artists first; only fall back to artists you know if there aren't 10 new ones yet.
   const out = fresh.slice(0, ARTISTS_WANTED);
@@ -2234,7 +2238,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=45", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=46", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
