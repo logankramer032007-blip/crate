@@ -243,14 +243,16 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   <div data-plpanel="paste" class="hidden">
     <label for="plPaste">Songs <span class="hint">one per line, like "Crazy On You - Heart", or Spotify song links</span></label>
     <details class="howto" open>
-      <summary>From Spotify: copy the whole playlist in 3 steps</summary>
+      <summary>From Spotify: copy the whole playlist</summary>
       <ol>
-        <li>In the Spotify app on a computer (or open.spotify.com), open the playlist and click any song.</li>
-        <li>Press <b>Ctrl+A</b> (<b>⌘A</b> on a Mac) to select every song, then <b>Ctrl+C</b> (<b>⌘C</b>) to copy.</li>
-        <li>Click in the box below and paste (<b>Ctrl+V</b> / <b>⌘V</b>). You'll see a list of song links; that's right.</li>
+        <li>Use the <b>Spotify desktop app</b> on a computer. (Spotify's website and phone app can't select every song.)</li>
+        <li>Open the playlist, click any song, then press <b>Ctrl+A</b> (<b>⌘A</b> on a Mac). It selects up to 100 songs; press it again to add 100 more.</li>
+        <li>Press <b>Ctrl+C</b> (<b>⌘C</b>). If that doesn't copy anything, right-click one of the selected songs and choose <b>Share › Copy Song Links</b>.</li>
+        <li>Click in the box below and paste (<b>Ctrl+V</b> / <b>⌘V</b>). It should say how many Spotify songs it found.</li>
       </ol>
     </details>
     <textarea id="plPaste" rows="6" placeholder="Crazy On You - Heart&#10;Dreams - Fleetwood Mac&#10;https://open.spotify.com/track/…"></textarea>
+    <p id="plPasteInfo" class="hint" role="status" style="margin:6px 0 0"></p>
   </div>
   <div class="under">
     <label for="under2">How underground? <span id="underLabel2" class="hint"></span></label>
@@ -309,6 +311,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=32"></script>
+<script type="module" src="app.js?v=33"></script>
 </body>
 </html>
