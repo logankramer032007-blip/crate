@@ -70,7 +70,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=46", { type: "module" });
+  worker = new Worker("worker.js?v=47", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1080,7 +1080,10 @@ function saveTaste() {
   renderTaste();
 }
 const tasteOf = (s) => (taste.likes.includes(s.id) ? "like" : taste.passes.includes(s.id) ? "pass" : null);
-function tasteMark(s, kind) {
+// Songs liked outside a list's own results (deep cuts, a flowing playlist, new releases) join that list's
+// "songs you liked" checklist, ticked, so the next list steers toward them too.
+const extraLiked = { search: new Map(), playlist: new Map() };
+function tasteMark(s, kind, from = null) {
   taste.likes = taste.likes.filter((id) => id !== s.id);
   taste.passes = taste.passes.filter((id) => id !== s.id);
   if (kind === "like") { taste.likes.push(s.id); taste.liked[primaryArtist(s.artist)] = artistHead(s.artist); }
@@ -1090,6 +1093,15 @@ function tasteMark(s, kind) {
   // Keep every copy of this song on the page in step (thumbs and the "songs you liked" checklist).
   document.querySelectorAll(`.thumbs[data-song="${CSS.escape(s.id)}"]`).forEach(paintThumbs);
   document.querySelectorAll(`.fbchecks input[value="${CSS.escape(s.id)}"]`).forEach((c) => (c.checked = kind === "like"));
+  if (kind === "like") {
+    const list = typeof from === "string" ? from : from?.closest?.("#plResults") ? "playlist" : "search";
+    if (!shownSongsFor(list, false).some((x) => x.s.id === s.id)) {
+      extraLiked[list].set(s.id, { s, key: primaryArtist(s.artist), name: artistHead(s.artist), extra: true });
+      renderFeedback(list);
+    }
+  } else {
+    for (const list of ["search", "playlist"]) if (extraLiked[list].delete(s.id)) renderFeedback(list);
+  }
 }
 function tasteBan(key) { if (key && !taste.banned.includes(key)) { taste.banned.push(key); saveTaste(); } }
 function tasteNotes(adj) {
@@ -1166,7 +1178,7 @@ function thumbs(song) {
   const el = document.createElement("div"); el.className = "thumbs"; el.dataset.song = song.id;
   for (const [t, icon, label] of [["like", "👍", "I like"], ["pass", "👎", "Not for me:"]]) {
     const b = document.createElement("button"); b.dataset.t = t; b.textContent = icon; b.setAttribute("aria-label", `${label} ${song.title}`);
-    b.addEventListener("click", () => tasteMark(song, tasteOf(song) === t ? null : t));
+    b.addEventListener("click", () => tasteMark(song, tasteOf(song) === t ? null : t, el));
     el.append(b);
   }
   paintThumbs(el);
@@ -2238,7 +2250,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=46", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=47", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -2898,13 +2910,17 @@ const FB = {
   playlist: { box: "fbP", text: "fbTextP", checks: "fbChecksP", status: "plStatus" },
 };
 // The songs a list showed, for the "songs you liked" checklist.
-function shownSongsFor(kind) {
+function shownSongsFor(kind, withExtras = true) {
+  let list = [];
   if (kind === "search") {
     const st = lastSearch?.state;
-    return st ? st.groups.flatMap((g) => g.songs.map((x) => ({ s: x.s, key: g.key, name: g.name }))) : [];
+    list = st ? st.groups.flatMap((g) => g.songs.map((x) => ({ s: x.s, key: g.key, name: g.name }))) : [];
+  } else if (plState) {
+    list = [...(plState.shownSongs || []), ...(plState.same || [])].map((x) => ({ s: x.s, key: primaryArtist(x.s.artist), name: x.s.artist }));
   }
-  if (!plState) return [];
-  return [...(plState.shownSongs || []), ...(plState.same || [])].map((x) => ({ s: x.s, key: primaryArtist(x.s.artist), name: x.s.artist }));
+  if (!withExtras) return list;
+  const ids = new Set(list.map((x) => x.s.id));
+  return [...list, ...[...extraLiked[kind].values()].filter((x) => !ids.has(x.s.id))];
 }
 function renderFeedback(kind) {
   const f = FB[kind];
@@ -2918,8 +2934,8 @@ function renderFeedback(kind) {
     const id = `${f.checks}-${i}`;
     const row = document.createElement("label"); row.className = "fbrow"; row.htmlFor = id;
     const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = id; cb.value = x.s.id; cb.checked = was.has(x.s.id) || tasteOf(x.s) === "like";
-    cb.addEventListener("change", () => tasteMark(x.s, cb.checked ? "like" : null)); // a tick is a like Crate remembers
-    const t = document.createElement("span"); t.textContent = `${x.s.title} — ${x.s.artist}`;
+    cb.addEventListener("change", () => tasteMark(x.s, cb.checked ? "like" : null, kind)); // a tick is a like Crate remembers
+    const t = document.createElement("span"); t.textContent = `${x.s.title} — ${x.s.artist}${x.extra ? " (liked outside this list)" : ""}`;
     row.append(cb, t); list.append(row);
   });
 }
@@ -3115,6 +3131,7 @@ async function runFeedback(kind) {
     noteShown(r.groups);
     if (kind === "search") renderResults(st); else { st.same = []; renderPlaylistResults(st); }
     $(f.text).value = "";
+    extraLiked[kind].clear();
     renderFeedback(kind);
     job.shown = true;
     await deepen(st, job, kind === "search" ? SONGS_TO_HEAR : 4);
