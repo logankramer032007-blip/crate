@@ -129,6 +129,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <nav class="views" role="tablist" aria-label="Sections">
   <button role="tab" aria-selected="true" data-view="search">Find by song</button>
   <button role="tab" aria-selected="false" data-view="playlist">Build on a playlist</button>
+  <button role="tab" aria-selected="false" data-view="radar">New releases</button>
 </nav>
 <section class="box" aria-label="Find songs" data-viewpanel="search">
   <h2 style="font-size:24px;margin-bottom:14px">Find songs that sound like…</h2>
@@ -211,10 +212,21 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
       <button id="moreArtists">Show 10 different artists</button>
       <button id="explain">Explain these picks</button>
       <button id="cancelExplain" class="hidden">Cancel</button>
+      <button id="deepBtn">Find deep cuts</button>
+      <button data-flow="search">Make a flowing playlist</button>
     </div>
   </div>
   <p id="explainSummary" class="hidden"></p>
   <p id="explainStatus" class="hint" role="status"></p>
+  <div id="tuneS" class="tune" data-kind="search"></div>
+  <div id="flowS" class="extra hidden" data-queue></div>
+  <div id="deepBox" class="extra hidden" data-queue>
+    <h3>Deep cuts</h3>
+    <p class="hint">The song by artists you already know (and the bigger names near this vibe) that matches it best, skipping their well-known hits.</p>
+    <div class="pbar hidden" id="deepStatusBar" role="progressbar" aria-label="Finding deep cuts" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
+    <p class="hint" id="deepStatus" role="status"></p>
+    <ol id="deepList" class="pllist"></ol>
+  </div>
   <ol id="resultList"></ol>
   <div id="fbS" class="fb hidden">
     <h3>Want a different list?</h3>
@@ -302,8 +314,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <div class="findrow" style="margin:0">
       <button id="plMore">Show 20 more</button>
       <button id="plCopy">Copy list</button>
+      <button data-flow="playlist">Make a flowing playlist</button>
     </div>
   </div>
+  <div id="tuneP" class="tune" data-kind="playlist"></div>
+  <div id="flowP" class="extra hidden" data-queue></div>
   <ol id="plList"></ol>
   <div id="plSameBox" class="hidden">
     <h3 class="plsub">More from artists already on your playlist</h3>
@@ -329,9 +344,37 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
 </section>
 
+<style>
+.pllist{list-style:none;margin:0;padding:0}
+.tune{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 18px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 16px 6px;margin:0 0 14px}
+.tune .thead{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tune .thead b{font-family:Syne,Inter,sans-serif;font-size:16px}
+.tune label{font-size:14px;margin:0}
+.tune input{width:100%;accent-color:var(--acc);height:32px;margin:0}
+.tune .ends{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin-top:-6px}
+.thumbs{display:flex;gap:4px;flex:none}
+.thumbs button{width:40px;min-height:40px;padding:0;font-size:16px;background:transparent}
+.thumbs button[aria-pressed=true]{border-color:var(--acc);background:#2a2340}
+.extra{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 16px}
+.extra h3{font-size:20px;margin:0 0 4px}
+.flowctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px}
+.flowctl button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+.taste{margin:-6px 0 16px;font-size:14px;color:var(--mute)}
+.taste button{min-height:32px;font-size:13px;padding:0 10px;margin-left:8px}
+</style>
+<section class="box hidden" id="radarBox" data-viewpanel="radar" aria-label="New releases">
+  <h2>New releases you'd like</h2>
+  <p class="hint">New songs and albums from the last four months by artists you liked (thumbs up or ticked), plus the artists in your latest results.</p>
+  <div class="findrow"><button class="main" id="radarBtn">Check for new releases</button></div>
+  <div class="pbar hidden" id="radarStatusBar" role="progressbar" aria-label="Checking new releases" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
+  <p class="hint" id="radarStatus" role="status"></p>
+  <ol id="radarList" class="pllist" data-queue></ol>
+</section>
+
 <section class="box" id="library">
   <h2>Your library</h2>
   <p class="stat" id="libStat">No songs yet. Add some artists below to get started.</p>
+  <div id="tasteBox" class="taste"></div>
 
   <label for="artists">Add artists <span class="hint">one per line; Crate listens to a 30-second preview of each of their songs</span></label>
   <textarea id="artists" rows="4" placeholder="anjeli&#10;Clara La San&#10;American Football&#10;Pinegrove"></textarea>
@@ -391,6 +434,6 @@ body.hasplayer{padding-bottom:150px}
   </div>
   <div class="pseek"><span id="pCur">0:00</span><input type="range" id="pSeek" min="0" max="1000" step="1" value="0" aria-label="Position in the song"><span id="pDur">0:00</span></div>
 </div>
-<script type="module" src="app.js?v=43"></script>
+<script type="module" src="app.js?v=44"></script>
 </body>
 </html>
