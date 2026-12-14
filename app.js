@@ -1730,7 +1730,7 @@ function renderResults(state) {
       txt.append(t, sub, linkRow(searchLinks(x.s), "links small"));
       row.append(num, txt);
       if (x.s.previewUrl) {
-        const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${x.s.title}`);
+        const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play ${x.s.title}`);
         b._song = x.s; b.dataset.song = x.s.id;
         b.addEventListener("click", () => togglePlay(x.s, b));
         row.append(b);
@@ -1863,11 +1863,12 @@ async function playYT(ids, seq) {
       const done = (v) => { if (!settled) { settled = true; clearTimeout(t); res(v); } };
       ytHandlers.error = () => done("error"); // blocked from embedding, removed, or private: try the next video
       ytHandlers.state = (st) => {
-        if (st === 1) { P.playing = true; done("ok"); paintButtons(); }
+        if (st === 1) { P.playing = true; done("ok"); paintButtons(); if (P.mode === "yt") $("pSrc").textContent = "Full song · from YouTube"; }
         else if (st === 2) { P.playing = false; paintButtons(); }
         else if (st === 0) { P.playing = false; paintButtons(); if (P.mode === "yt") step(1); }
       };
-      // Phones may wait for a tap before playing; the song is loaded and the ▶ button starts it.
+      // YouTube sometimes plays a short ad first. Phones may also wait for a tap before playing;
+      // the song is loaded either way, and the ▶ button starts it.
       const t = setTimeout(() => done("waiting"), 7000);
       P.mode = "yt";
       $("pArt").classList.add("hidden");
@@ -1875,7 +1876,7 @@ async function playYT(ids, seq) {
     });
     if (seq !== P.seq) return true;
     if (r === "ok") { $("pSrc").textContent = "Full song · from YouTube"; break; }
-    if (r === "waiting") { $("pSrc").textContent = "Full song · press ▶ to start"; break; }
+    if (r === "waiting") { $("pSrc").textContent = "Full song · loading (YouTube may show a short ad first)"; break; }
     P.mode = null;
   }
   if (!P.mode) { $("pArt").classList.remove("hidden"); return false; }
@@ -2503,7 +2504,7 @@ function plRow(x, i, state, onPlaylist) {
   txt.append(t, a, why, linkRow(searchLinks(x.s), "links small"));
   li.append(num, art, txt);
   if (x.s.previewUrl) {
-    const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${x.s.title}`);
+    const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play ${x.s.title}`);
     b._song = x.s; b.dataset.song = x.s.id;
     b.addEventListener("click", () => togglePlay(x.s, b));
     li.append(b);
