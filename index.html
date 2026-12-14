@@ -66,6 +66,25 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .bdbody .keys{color:var(--mute);font-size:14px}
 .bdbody button.small{min-height:36px;font-size:14px;padding:0 12px}
 @media (max-width:560px){.bdbody dl{grid-template-columns:1fr}.bdbody dt{margin-top:6px}}
+.views{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+.views button{font-size:16px;min-height:44px;padding:0 18px;border-radius:999px}
+.views button[aria-selected=true]{background:var(--acc);border-color:var(--acc);color:#120d1c;font-weight:600}
+#plSummary{margin-top:16px;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+#plSummary h3{margin:0 0 8px;font-size:16px}
+#plSummary dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:8px 0;font-size:15px;line-height:1.5}
+#plSummary dt{color:var(--acc);font-weight:600;font-size:14px}
+#plSummary dd{margin:0}
+.howto{margin-top:10px;font-size:14px;line-height:1.5}
+.howto summary{cursor:pointer;color:var(--acc);min-height:32px}
+.howto a{color:var(--acc)}
+#plList{list-style:none;margin:0;padding:0}
+.plrow{display:flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:10px}
+.plrow .art.sm{width:56px;height:56px;border-radius:8px;flex:none;object-fit:cover;display:flex;align-items:center;justify-content:center;background:var(--line)}
+.plrow .stxt{flex:1;min-width:0}
+.plrow .t{font-weight:600}
+.plrow .a{color:var(--mute);font-size:14px}
+.plrow .why{font-size:14px;color:var(--ok);margin-top:2px}
+@media (max-width:560px){#plSummary dl{grid-template-columns:1fr}}
 #picked .clearpicks{border:1px solid var(--line);border-radius:999px;color:var(--mute);min-height:32px;padding:0 12px}
 #suggest{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;max-height:360px;overflow:auto}
 #suggest li{padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--line)}
@@ -96,7 +115,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .err{color:var(--hot)!important}
 </style>
 <main class="wrap">
-<section class="box" aria-label="Find songs">
+<nav class="views" role="tablist" aria-label="Sections">
+  <button role="tab" aria-selected="true" data-view="search">Find by song</button>
+  <button role="tab" aria-selected="false" data-view="playlist">Build on a playlist</button>
+</nav>
+<section class="box" aria-label="Find songs" data-viewpanel="search">
   <h2 style="font-size:24px;margin-bottom:14px">Find songs that sound like…</h2>
   <div class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="lib">A song</button>
@@ -169,7 +192,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .links a.first{color:var(--acc);font-weight:600}
 .play{flex:none;width:44px;padding:0;font-size:16px}
 </style>
-<section id="results" class="hidden">
+<section id="results" class="hidden" data-viewpanel="search">
   <div class="rhead">
     <h2>Artists for you</h2>
     <div class="findrow" style="margin:0">
@@ -191,6 +214,59 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .sep{border:0;border-top:1px solid var(--line);margin:20px 0}
 .foot{color:var(--mute);font-size:13px;margin:6px 0 40px}
 </style>
+<section class="box hidden" id="plBox" data-viewpanel="playlist" aria-label="Build on a playlist">
+  <h2 style="font-size:24px;margin-bottom:6px">Songs to add to your playlist</h2>
+  <p class="hint" style="margin:0 0 14px">Bring in a playlist. Crate listens to it, works out its vibe, and finds songs from artists who aren't on it yet that would fit right in.</p>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-pltab="link">Paste a link</button>
+    <button role="tab" aria-selected="false" data-pltab="file">Upload a file</button>
+    <button role="tab" aria-selected="false" data-pltab="paste">Paste songs</button>
+  </div>
+  <div data-plpanel="link">
+    <label for="plLink">Deezer playlist link</label>
+    <input type="url" id="plLink" placeholder="https://www.deezer.com/playlist/1234567890">
+    <p class="hint" style="margin:6px 0 0">Spotify, Apple Music and YouTube don't let other websites read playlists. For those, use <b>Upload a file</b>.</p>
+  </div>
+  <div data-plpanel="file" class="hidden">
+    <label for="plFile">Playlist file <span class="hint">CSV, TXT, XML or M3U</span></label>
+    <input type="file" id="plFile" accept=".csv,.txt,.tsv,.xml,.m3u,.m3u8,text/csv,text/plain">
+    <details class="howto">
+      <summary>How to get a playlist file</summary>
+      <ul>
+        <li><b>Spotify:</b> go to <a href="https://exportify.app/" target="_blank" rel="noopener">exportify.app</a>, sign in with Spotify, press <b>Export</b> next to the playlist, then upload the CSV here.</li>
+        <li><b>Apple Music</b> (Music app on a Mac or iTunes on Windows): select the playlist, choose <b>File › Library › Export Playlist</b>, then upload the .txt file.</li>
+        <li><b>YouTube Music, SoundCloud, Tidal and others:</b> <a href="https://www.tunemymusic.com/" target="_blank" rel="noopener">tunemymusic.com</a> can turn a playlist into a CSV file.</li>
+      </ul>
+    </details>
+  </div>
+  <div data-plpanel="paste" class="hidden">
+    <label for="plPaste">Songs <span class="hint">one per line, like "Crazy On You - Heart"</span></label>
+    <textarea id="plPaste" rows="6" placeholder="Crazy On You - Heart&#10;Dreams - Fleetwood Mac&#10;Barracuda - Heart"></textarea>
+  </div>
+  <div class="under">
+    <label for="under2">How underground? <span id="underLabel2" class="hint"></span></label>
+    <input type="range" id="under2" min="0" max="1000" step="1" value="0" aria-describedby="underLabel2">
+    <div class="ends"><span>Any size</span><span>Deep underground</span></div>
+    <div class="underexact"><label for="underNum2">Or type a fan limit:</label> <input type="text" id="underNum2" inputmode="numeric" placeholder="e.g. 25000"></div>
+  </div>
+  <div class="findrow">
+    <button class="main" id="plFind">Find songs for this playlist</button>
+    <button id="plCancel" class="hidden">Cancel</button>
+  </div>
+  <p id="plStatus" role="status"></p>
+  <div id="plSummary" class="hidden" aria-live="polite"></div>
+</section>
+<section id="plResults" class="hidden" data-viewpanel="playlist">
+  <div class="rhead">
+    <h2>Songs that fit your playlist</h2>
+    <div class="findrow" style="margin:0">
+      <button id="plMore">Show 20 more</button>
+      <button id="plCopy">Copy list</button>
+    </div>
+  </div>
+  <ol id="plList"></ol>
+</section>
+
 <section class="box" id="library">
   <h2>Your library</h2>
   <p class="stat" id="libStat">No songs yet. Add some artists below to get started.</p>
@@ -219,6 +295,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=25"></script>
+<script type="module" src="app.js?v=26"></script>
 </body>
 </html>

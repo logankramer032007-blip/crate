@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=25", { type: "module" });
+  worker = new Worker("worker.js?v=26", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1031,19 +1031,23 @@ function myArtists() {
 // "Will they like it?" = mostly how close it sounds to the song given, plus a little of the person's overall taste.
 // "Will they like it?" = how close it sounds to your songs, how well it fits their description,
 // plus a little of your overall taste. Each part is put on the same scale before mixing.
-function makeScorer(target, exclude, desc) {
+function makeScorer(target, exclude, desc, targets = null) {
+  // With a playlist: half how close a song is to the playlist overall, half how close it is to the
+  // three playlist songs it sounds most like, so mixed playlists get fits for each side.
+  const near3 = (e) => { const d = targets.map((t) => dot(t, e)).sort((a, b) => b - a); const k = Math.min(3, d.length); let x = 0; for (let i = 0; i < k; i++) x += d[i]; return x / k; };
+  const simOf = targets && targets.length > 1 ? (e) => 0.5 * dot(target, e) + 0.5 * near3(e) : (e) => dot(target, e);
   const all = [...songs.values()];
   const mineSongs = all.filter((s) => !s.discovered && !exclude.has(s.id));
   const taste = mineSongs.length ? average(mineSongs.map((s) => s.emb)) : null;
   const spread = (xs) => { const m = xs.reduce((a, b) => a + b, 0) / (xs.length || 1); return { m, sd: Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length || 1)) || 1 }; };
   const profs = new Map();
   const profFor = (s) => { if (!desc) return null; let p = profs.get(s.id); if (!p) { p = profileOf(s.emb, desc.vecs, desc.stats); profs.set(s.id, p); } return p; };
-  const A = spread(all.map((s) => dot(target, s.emb)));
+  const A = spread(all.map((s) => simOf(s.emb)));
   const T = taste ? spread(all.map((s) => dot(taste, s.emb))) : null;
   const D = desc ? spread(all.map((s) => descScoreOf(desc.weights, profFor(s)))) : null;
   const X = desc?.textEmb ? spread(all.map((s) => dot(desc.textEmb, s.emb))) : null;
   const scorer = (s) => {
-    const sim = dot(target, s.emb);
+    const sim = simOf(s.emb);
     const za = (sim - A.m) / A.sd;
     const zt = taste ? (dot(taste, s.emb) - T.m) / T.sd : 0;
     const prof = profFor(s);
@@ -1068,8 +1072,9 @@ function groupFor(key, scorer, exclude) {
   const top = list.slice(0, 2);
   return { key, name, songs: keep, heard: list.length, score: top.reduce((a, x) => a + x.score, 0) / top.length, fit: top.reduce((a, x) => a + (x.fit || 0), 0) / top.length };
 }
-async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, skip = new Set()) {
-  const mine = myArtists(), scorer = makeScorer(target, exclude, desc);
+async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, skip = new Set(), n = ARTISTS, targets = null) {
+  const mine = myArtists(), scorer = makeScorer(target, exclude, desc, targets);
+  const ARTISTS_WANTED = n, CHECK = Math.max(18, n + 6);
   const keys = [...new Set([...songs.values()].filter((s) => !exclude.has(s.id)).map((s) => primaryArtist(s.artist)))]
     .filter((k) => k && !seedKeys.has(k) && !skip.has(k));
   // Artists you've already been shown slide down a bit each time, so repeat searches bring new names.
@@ -1080,12 +1085,12 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   // Drop artists that clash with the description, as long as enough others are left.
   if (desc) {
     const fits = fresh.filter((g) => g.fit > -0.15);
-    if (fits.length >= ARTISTS + 3) fresh = fits;
+    if (fits.length >= ARTISTS_WANTED + 3) fresh = fits;
   }
   // Same general sound means the same kind of music: check the top candidates' genre tags (and era)
   // against your song's, push matches up, and drop the ones with nothing in common.
   if (desc?.tags?.length && fresh.length) {
-    const top = fresh.slice(0, 18);
+    const top = fresh.slice(0, CHECK);
     let k = 0;
     for (const g of top) {
       if (!mbCache[g.key]) { k++; status(`Checking what kind of music each match is (${k})…`); }
@@ -1096,32 +1101,32 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
     const bonus = (g) => (g.genre == null ? 0 : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
     for (const g of top) g.adj = scorer.scale * bonus(g);
     const keep = top.filter((g) => g.genre == null || g.genre >= 0.1);
-    fresh = (keep.length >= ARTISTS ? keep : top).concat(fresh.slice(18)).sort((a, b) => rank(b) - rank(a));
+    fresh = (keep.length >= ARTISTS_WANTED ? keep : top).concat(fresh.slice(CHECK)).sort((a, b) => rank(b) - rank(a));
   }
   let shortBy = 0;
   if (lvl.max !== Infinity) {
-    await lookupFans(fresh.slice(0, 25).map((g) => g.name));
+    await lookupFans(fresh.slice(0, ARTISTS_WANTED + 15).map((g) => g.name));
     const fit = fresh.filter((g) => fitsLevel(g.key, lvl));
-    shortBy = Math.max(0, ARTISTS - fit.length);
+    shortBy = Math.max(0, ARTISTS_WANTED - fit.length);
     // Not enough at this level yet: fill with the smallest of the rest, so there's still something to hear.
     const rest = fresh.filter((g) => !fit.includes(g)).sort((a, b) => (fans[a.key] ?? 9e9) - (fans[b.key] ?? 9e9));
     fresh = [...fit, ...rest.slice(0, shortBy)];
   }
   // New artists first; only fall back to artists you know if there aren't 10 new ones yet.
-  const out = fresh.slice(0, ARTISTS);
-  for (const g of groups) { if (out.length >= ARTISTS) break; if (!g.isNew) out.push(g); }
+  const out = fresh.slice(0, ARTISTS_WANTED);
+  for (const g of groups) { if (out.length >= ARTISTS_WANTED) break; if (!g.isNew) out.push(g); }
   return { groups: out.sort((a, b) => rank(b) - rank(a)), scorer, shortBy };
 }
 // Listen to more songs by each chosen artist, re-ranking their lists as new songs come in.
-async function deepen(state, job) {
+async function deepen(state, job, hear = SONGS_TO_HEAR) {
   const { groups, scorer, exclude } = state;
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
-    if (g.heard >= SONGS_TO_HEAR) continue;
+    if (g.heard >= hear) continue;
     check(job);
     status(`Listening to more songs by ${g.name} (${i + 1} of ${groups.length})… Cancel to stop here.`);
     let list = [];
-    try { list = await findArtistSongs(g.name, SONGS_TO_HEAR); } catch {}
+    try { list = await findArtistSongs(g.name, hear); } catch {}
     check(job);
     for (const r of list) {
       check(job);
@@ -1137,7 +1142,7 @@ async function deepen(state, job) {
     }
     const fresh = groupFor(g.key, scorer, exclude);
     if (fresh) Object.assign(g, { songs: fresh.songs, heard: fresh.heard, score: fresh.score });
-    renderResults(state);
+    (state.render || renderResults)(state);
     updateStat();
   }
 }
@@ -1355,9 +1360,11 @@ function noteShown(groups) {
 }
 
 /* ---------- searching ---------- */
-const status = (m, err) => { $("findStatus").textContent = m; $("findStatus").classList.toggle("err", !!err); };
+let statusTarget = "findStatus"; // the playlist section points this at its own status line while it works
+const status = (m, err) => { const el = $(statusTarget); el.textContent = m; el.classList.toggle("err", !!err); };
 let finding = false, findJob = null, findRun = null;
 $("find").addEventListener("click", async () => {
+  if (typeof plBusy !== "undefined" && plBusy) return status("The playlist search is still running. Wait for it to finish, or cancel it, first.", true);
   // A new search while one is running replaces it: stop the old one first.
   if (finding && findJob) {
     findJob.cancelled = true;
@@ -1514,6 +1521,7 @@ function renderResults(state) {
   ol.textContent = "";
   const groups = state.groups;
   $("results").classList.toggle("hidden", !groups.length);
+  $("results").dataset.filled = groups.length ? "1" : "";
   if (!keepWhy.length) { $("explainSummary").textContent = ""; $("explainSummary").classList.add("hidden"); $("explainStatus").textContent = ""; }
   const ghi = Math.max(...groups.map((g) => g.score)), glo = Math.min(...groups.map((g) => g.score));
   groups.forEach((g, gi) => {
@@ -1627,7 +1635,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=25", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=26", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1709,28 +1717,388 @@ $("cancelExplain").addEventListener("click", () => {
 {
   try { const v = localStorage.getItem("crate.underMax"); if (v && v !== "any") underMax = +v || Infinity; } catch {}
   const save = () => { try { localStorage.setItem("crate.underMax", Number.isFinite(underMax) ? String(underMax) : "any"); } catch {} };
+  // Each section has its own copy of the control; both set the same value.
+  const sets = [["under", "underNum", "underLabel"], ["under2", "underNum2", "underLabel2"]].filter(([a]) => $(a));
   const show = () => {
-    $("underLabel").textContent = levelNow().label;
-    $("under").setAttribute("aria-valuetext", levelNow().label);
-    if (document.activeElement !== $("underNum")) $("underNum").value = Number.isFinite(underMax) ? underMax.toLocaleString() : "";
-  };
-  $("under").value = String(fansToSlider(underMax));
-  $("under").addEventListener("input", () => { underMax = sliderToFans(+$("under").value); show(); save(); });
-  const typed = () => {
-    const raw = $("underNum").value.trim().toLowerCase().replace(/[, ]/g, "");
-    if (!raw || raw === "any") underMax = Infinity;
-    else {
-      const m = raw.match(/^(\d+(?:\.\d+)?)([km]?)$/);
-      if (!m) return;
-      underMax = Math.max(1, Math.round(+m[1] * (m[2] === "k" ? 1e3 : m[2] === "m" ? 1e6 : 1)));
+    for (const [sl, num, lab] of sets) {
+      $(lab).textContent = levelNow().label;
+      $(sl).setAttribute("aria-valuetext", levelNow().label);
+      if (document.activeElement !== $(sl)) $(sl).value = String(fansToSlider(underMax));
+      if (document.activeElement !== $(num)) $(num).value = Number.isFinite(underMax) ? underMax.toLocaleString() : "";
     }
-    $("under").value = String(fansToSlider(underMax));
-    show(); save();
   };
-  $("underNum").addEventListener("input", typed);
-  $("underNum").addEventListener("change", () => { typed(); $("underNum").blur(); show(); });
+  for (const [sl, num] of sets) {
+    $(sl).addEventListener("input", () => { underMax = sliderToFans(+$(sl).value); show(); save(); });
+    const typed = () => {
+      const raw = $(num).value.trim().toLowerCase().replace(/[, ]/g, "");
+      if (!raw || raw === "any") underMax = Infinity;
+      else {
+        const m = raw.match(/^(\d+(?:\.\d+)?)([km]?)$/);
+        if (!m) return;
+        underMax = Math.max(1, Math.round(+m[1] * (m[2] === "k" ? 1e3 : m[2] === "m" ? 1e6 : 1)));
+      }
+      $(sl).value = String(fansToSlider(underMax));
+      show(); save();
+    };
+    $(num).addEventListener("input", typed);
+    $(num).addEventListener("change", () => { typed(); $(num).blur(); show(); });
+  }
   show();
 }
+
+/* ---------- playlist section: bring in a whole playlist, get songs that would fit on it ---------- */
+const PL_MAX = 80, PL_SHOW = 20;
+let plBusy = false, plJob = null, plTab = "link", plState = null, plLast = null;
+let playlist = null; // { name, ids: [...], missed: [...], source }
+try { playlist = JSON.parse(localStorage.getItem("crate.playlist")) || null; } catch {}
+const savePlaylist = () => { try { localStorage.setItem("crate.playlist", JSON.stringify(playlist)); } catch {} };
+
+// Views: "Find by song" and "Build on a playlist".
+document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-view]").forEach((x) => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll("[data-viewpanel]").forEach((p) => {
+    const on = p.dataset.viewpanel === b.dataset.view;
+    if (p.id === "results" || p.id === "plResults") p.classList.toggle("hidden", !on || !p.dataset.filled);
+    else p.classList.toggle("hidden", !on);
+  });
+  try { localStorage.setItem("crate.view", b.dataset.view); } catch {}
+}));
+document.querySelectorAll("[data-pltab]").forEach((b) => b.addEventListener("click", () => {
+  plTab = b.dataset.pltab;
+  document.querySelectorAll("[data-pltab]").forEach((x) => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll("[data-plpanel]").forEach((p) => p.classList.toggle("hidden", p.dataset.plpanel !== plTab));
+}));
+const plStatus = (m, err) => { $("plStatus").textContent = m; $("plStatus").classList.toggle("err", !!err); };
+
+/* reading playlist files */
+function csvRows(text, delim) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const firstArtist = (a) => String(a || "").split(/;|, (?=[A-Z0-9])|\s\/\s/)[0].trim();
+function parsePlaylist(text, fileName = "") {
+  text = text.replace(/^﻿/, "");
+  const name = fileName.replace(/\.[^.]+$/, "");
+  // Apple Music / iTunes XML export
+  if (/<plist/i.test(text)) {
+    const doc = new DOMParser().parseFromString(text, "application/xml");
+    const out = [];
+    const tracks = [...doc.querySelectorAll("plist > dict > dict > dict")];
+    for (const d of tracks) {
+      const kids = [...d.children]; const get = (k) => { const i = kids.findIndex((x) => x.tagName === "key" && x.textContent === k); return i >= 0 ? kids[i + 1]?.textContent : ""; };
+      if (get("Name")) out.push({ title: get("Name"), artist: firstArtist(get("Artist")) });
+    }
+    const pl = doc.querySelector("plist > dict > array > dict");
+    return { name: pl ? [...pl.children].find((x, i, a) => a[i - 1]?.textContent === "Name")?.textContent || name : name, items: out };
+  }
+  // M3U playlists
+  if (/^#EXTM3U/m.test(text) || /\.m3u8?$/i.test(fileName)) {
+    const out = [];
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^#EXTINF:[^,]*,(.*)$/);
+      if (m) { const [a, ...t] = m[1].split(" - "); out.push(t.length ? { artist: a.trim(), title: t.join(" - ").trim() } : { q: m[1].trim() }); }
+    }
+    if (!out.length) for (const line of text.split(/\r?\n/)) if (line.trim() && !line.startsWith("#")) out.push({ q: line.split(/[\\/]/).pop().replace(/\.[a-z0-9]+$/i, "").replace(/^\d+[\s.-]+/, "").replace(/[_]/g, " ") });
+    return { name, items: out };
+  }
+  // Spreadsheets: Exportify / TuneMyMusic / Soundiiz CSV, Apple Music's tab-separated .txt export
+  const head = text.split(/\r?\n/)[0] || "";
+  const delim = head.includes("\t") ? "\t" : head.split(";").length > head.split(",").length ? ";" : ",";
+  const rows = csvRows(text, delim);
+  if (rows.length > 1) {
+    const h = rows[0].map((x) => x.trim().toLowerCase());
+    const ti = h.findIndex((x) => /^(track name|name|title|song|track|song name|track title)$/.test(x));
+    const ai = h.findIndex((x) => /^(artist name\(s\)|artist names?|artists?|artist\(s\)|album artist)$/.test(x));
+    if (ti >= 0) return { name, items: rows.slice(1).map((r) => ({ title: (r[ti] || "").trim(), artist: ai >= 0 ? firstArtist(r[ai]) : "" })).filter((x) => x.title) };
+  }
+  // Anything else: one song per line ("Song - Artist", "Artist - Song", or just a title).
+  return { name, items: text.split(/\r?\n/).map((l) => l.replace(/^\s*\d+[.)]\s*/, "").trim()).filter((l) => l && l.length < 200).map((q) => ({ q })) };
+}
+
+/* finding each playlist song and listening to it */
+async function resolveTrack(it) {
+  const known = it.title && it.artist ? [...songs.values()].find((s) => songKey(s) === songKey(it)) : null;
+  if (known) return known;
+  const tries = it.title && it.artist ? [`artist:"${it.artist}" track:"${it.title}"`, `${it.title} ${it.artist}`] : [it.q];
+  for (const q of tries) {
+    try {
+      const r = await jsonp(`https://api.deezer.com/search/track?q=${encodeURIComponent(q)}&limit=5&output=jsonp`);
+      const list = (r.data || []).filter((t) => t.preview);
+      const hit = (it.title && list.find((t) => songKey(fromDeezer(t)) === songKey(it))) || list[0];
+      if (hit) return fromDeezer(hit);
+    } catch {}
+  }
+  try {
+    const r = await jsonp(`https://itunes.apple.com/search?entity=song&limit=3&term=${encodeURIComponent(it.q || `${it.title} ${it.artist}`)}`);
+    const a = (r.results || []).find((x) => x.previewUrl);
+    if (a) return fromApple(a);
+  } catch {}
+  return null;
+}
+async function deezerPlaylist(url) {
+  const id = (url.match(/playlist\/(\d+)/) || [])[1];
+  if (!id) throw new Error("That doesn't look like a Deezer playlist link. It should look like deezer.com/playlist/1234567.");
+  const info = await jsonp(`https://api.deezer.com/playlist/${id}?output=jsonp`);
+  if (info.error) throw new Error("Deezer couldn't open that playlist. Make sure it's public.");
+  const tracks = [];
+  for (let index = 0; index < 400; index += 100) {
+    const page = await jsonp(`https://api.deezer.com/playlist/${id}/tracks?limit=100&index=${index}&output=jsonp`);
+    tracks.push(...(page.data || []));
+    if (!page.next) break;
+  }
+  return { name: info.title || "Deezer playlist", tracks };
+}
+// Big playlists: listen to an even spread of up to 80 songs, which is plenty to learn the vibe.
+const spreadPick = (list, max) => list.length <= max ? list : Array.from({ length: max }, (_, i) => list[Math.floor((i * list.length) / max)]);
+
+async function loadPlaylist(job) {
+  let name = "Your playlist", items = [], direct = null, source = plTab;
+  if (plTab === "link") {
+    const url = $("plLink").value.trim();
+    if (!url) throw new Error("Paste a playlist link first.");
+    if (/spotify\.com|spotify:/i.test(url)) throw new Error("Spotify doesn't let other websites read playlists. Export it as a file at exportify.app (free), then use the \"Upload a file\" option.");
+    if (/music\.apple\.com/i.test(url)) throw new Error("Apple Music doesn't let other websites read playlists. In the Music app on a computer, select the playlist and choose File › Library › Export Playlist, then use \"Upload a file\".");
+    if (/youtube\.com|youtu\.be|soundcloud\.com/i.test(url)) throw new Error("That service doesn't let other websites read playlists. Convert it to a CSV file with tunemymusic.com, then use \"Upload a file\".");
+    if (/deezer\.page\.link|link\.deezer\.com/i.test(url)) throw new Error("That's a Deezer share link. Open it, then copy the full address from your browser (deezer.com/…/playlist/…) and paste that.");
+    plStatus("Opening the Deezer playlist…");
+    const d = await deezerPlaylist(url);
+    name = d.name; direct = d.tracks.filter((t) => t.preview);
+  } else if (plTab === "file") {
+    const f = $("plFile").files[0];
+    if (!f) throw new Error("Choose a playlist file first.");
+    const buf = await f.arrayBuffer();
+    const b = new Uint8Array(buf);
+    const text = b[0] === 0xff && b[1] === 0xfe ? new TextDecoder("utf-16le").decode(buf) : b[0] === 0xfe && b[1] === 0xff ? new TextDecoder("utf-16be").decode(buf) : new TextDecoder("utf-8").decode(buf);
+    ({ name, items } = parsePlaylist(text, f.name));
+    if (!items.length) throw new Error("Couldn't find any songs in that file. Try a CSV from exportify.app or tunemymusic.com.");
+  } else {
+    const text = $("plPaste").value.trim();
+    if (!text) throw new Error("Paste some songs first, one per line.");
+    ({ items } = parsePlaylist(text));
+    name = "Pasted playlist";
+  }
+  const total = direct ? direct.length : items.length;
+  const work = direct ? spreadPick(direct, PL_MAX).map((t) => ({ track: t })) : spreadPick(items, PL_MAX);
+  const ids = [], missed = [];
+  let n = 0;
+  // Look songs up a few at a time; listening happens one at a time on your device.
+  const lookups = work.map((it) => it.track ? Promise.resolve(fromDeezer(it.track)) : null);
+  const lookup = (i) => (lookups[i] ||= resolveTrack(work[i]));
+  for (let i = 0; i < work.length; i++) {
+    check(job);
+    for (let k = i; k < Math.min(work.length, i + 4); k++) lookup(k);
+    const c = await lookup(i);
+    check(job);
+    n++;
+    const label = work[i].track ? `${work[i].track.title} by ${work[i].track.artist?.name}` : work[i].title ? `${work[i].title} by ${work[i].artist || "?"}` : work[i].q;
+    if (!c) { missed.push(label); continue; }
+    plStatus(`Listening to your playlist: ${c.title} by ${c.artist} (${n} of ${work.length})…`);
+    try {
+      const existing = songs.get(c.id) || [...songs.values()].find((s) => songKey(s) === songKey(c));
+      if (existing) {
+        if (existing.discovered) await saveSong({ ...existing, discovered: false });
+        if (!ids.includes(existing.id)) ids.push(existing.id);
+        continue;
+      }
+      const res = await fetch(c.previewUrl);
+      check(job);
+      if (!res.ok) { missed.push(label); continue; }
+      const emb = await embedAudio(await res.arrayBuffer());
+      check(job);
+      await saveSong({ ...c, emb, discovered: false, playlist: name });
+      ids.push(c.id);
+    } catch (e) { if (isCancel(e)) throw e; missed.push(label); }
+  }
+  updateStat();
+  if (ids.length < 3) throw new Error(`Only found ${ids.length} of the songs, which isn't enough to learn the playlist's vibe.`);
+  playlist = { name, ids, missed, total, source, key: plInputKey() };
+  savePlaylist();
+  return playlist;
+}
+const plInputKey = () => plTab === "link" ? "link:" + $("plLink").value.trim() : plTab === "file" ? "file:" + ($("plFile").files[0]?.name || "") + ($("plFile").files[0]?.size || "") : "paste:" + $("plPaste").value.trim().length + ":" + $("plPaste").value.trim().slice(0, 80);
+
+/* what the playlist sounds like */
+async function describePlaylist(pl, job) {
+  const list = pl.ids.map((id) => songs.get(id)).filter(Boolean);
+  const vecs = await getTraitVecs();
+  check(job);
+  const stats = traitStats(vecs);
+  const profs = list.map((s) => profileOf(s.emb, vecs, stats));
+  const profile = profs[0].map((_, i) => profs.reduce((a, p) => a + p[i], 0) / profs.length);
+  // The artists that show up most, and their genre tags from MusicBrainz, weighted by how often they appear.
+  const counts = new Map();
+  for (const s of list) { const a = s.artist.split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim(); counts.set(a, (counts.get(a) || 0) + 1); }
+  const topArtists = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const tagW = new Map();
+  let k = 0;
+  for (const [a, c] of topArtists.slice(0, 8)) {
+    check(job);
+    k++;
+    plStatus(`Reading the playlist's genres (${k} of ${Math.min(8, topArtists.length)})…`);
+    const info = await mbArtist(a, true);
+    for (const [t, x] of info.tags) tagW.set(t, (tagW.get(t) || 0) + x * c);
+  }
+  const mx = Math.max(1, ...tagW.values());
+  const tags = [...tagW.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([t, x]) => [t, Math.round((x / mx) * 100) / 100]);
+  return { profile, tags, list, topArtists };
+}
+function renderPlaylistSummary(pl, d) {
+  const box = $("plSummary");
+  box.textContent = ""; box.classList.remove("hidden");
+  const h = document.createElement("h3"); h.textContent = `${pl.name}: what Crate hears`; box.append(h);
+  const p = d.profile;
+  const genres = nameTags(d.tags, 5);
+  const mood = strongest(p, "mood", 3), vox = strongest(p, "vocals", 2), inst = strongest(p, "instruments", 3), prod = strongest(p, "production", 2), set = strongest(p, "setting", 2), energy = strongest(p, "energy", 1);
+  const lines = [
+    ["Songs", `Listened to ${pl.ids.length} song${pl.ids.length === 1 ? "" : "s"}${pl.total > pl.ids.length + pl.missed.length ? ` (an even spread of the ${pl.total} on the playlist)` : ""}${pl.missed.length ? `; couldn't find ${pl.missed.length}` : ""}.`],
+    ["Most played artists", listWords(d.topArtists.slice(0, 5).map(([a, c]) => (c > 1 ? `${a} (${c})` : a)))],
+    ["Style", genres.length ? `${cap(listWords(genres))} (genre tags from MusicBrainz listeners).` : "Genre tags weren't available for these artists."],
+    ["Mood", `${cap(listWords(mood.map((x) => x.w)))}, with ${energy[0].w} energy overall.`],
+    ["Sound", `${cap(listWords(vox.map((x) => x.w)))} over ${listWords(inst.map((x) => x.w))}. Production leans ${listWords(prod.map((x) => x.w))}.`],
+    ["Feels made for", `${cap(listWords(set.map((x) => x.w)))}.`],
+  ];
+  const dl = document.createElement("dl");
+  for (const [k, v] of lines) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
+  box.append(dl);
+  if (pl.missed.length) {
+    const det = document.createElement("details");
+    const sm = document.createElement("summary"); sm.textContent = `Songs Crate couldn't find (${pl.missed.length})`;
+    const ul = document.createElement("p"); ul.className = "hint"; ul.textContent = pl.missed.slice(0, 60).join(" · ");
+    det.append(sm, ul); box.append(det);
+  }
+}
+
+/* finding songs for it */
+function playlistSongs(state) {
+  const out = [];
+  for (const g of state.groups) if (g.songs[0]) out.push({ ...g.songs[0], g });
+  for (const g of state.groups) { if (out.length >= PL_SHOW) break; if (g.songs[1]) out.push({ ...g.songs[1], g }); }
+  return out.slice(0, PL_SHOW).sort((a, b) => b.score - a.score);
+}
+function renderPlaylistResults(state) {
+  const ol = $("plList"); ol.textContent = "";
+  const sec = $("plResults"); sec.dataset.filled = "1"; sec.classList.remove("hidden");
+  const items = playlistSongs(state);
+  state.shownSongs = items;
+  items.forEach((x, i) => {
+    const li = document.createElement("li"); li.className = "plrow";
+    const num = document.createElement("span"); num.className = "snum"; num.textContent = i + 1;
+    const art = document.createElement(x.s.artwork ? "img" : "div"); art.className = "art sm";
+    if (x.s.artwork) { art.src = x.s.artwork; art.alt = ""; art.loading = "lazy"; } else art.textContent = "♪";
+    const txt = document.createElement("div"); txt.className = "stxt";
+    const t = document.createElement("div"); t.className = "t"; t.textContent = x.s.title;
+    const a = document.createElement("div"); a.className = "a";
+    const size = fans[x.g.key] >= 0 ? ` · ${fanText(fans[x.g.key])}` : "";
+    a.textContent = `${x.s.artist}${x.g.isNew ? " · new to you" : ""}${size}`;
+    // Which playlist songs it sits closest to.
+    const near = state.targets.map((e, k) => ({ k, d: dot(e, x.s.emb) })).sort((p, q) => q.d - p.d).slice(0, 2).map((n) => songs.get(state.ids[n.k])).filter(Boolean);
+    const why = document.createElement("div"); why.className = "why";
+    const theirs = new Set((mbCache[x.g.key]?.tags || []).map(([tg]) => tg));
+    const shared = nameTags((state.desc?.tags || []).filter(([tg]) => theirs.has(tg)), 2);
+    why.textContent = `Fits next to ${listWords(near.map((s) => `"${s.title}"`))}${shared.length ? ` · also tagged ${listWords(shared)}` : ""}${x.g.genre != null && x.g.genre < 0.1 ? " · different style, similar sound" : ""}.`;
+    txt.append(t, a, why, linkRow(searchLinks(x.s), "links small"));
+    li.append(num, art, txt);
+    if (x.s.previewUrl) {
+      const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${x.s.title}`);
+      b.addEventListener("click", () => togglePlay(x.s, b));
+      li.append(b);
+    }
+    ol.append(li);
+  });
+}
+async function findForPlaylist(state, job) {
+  const lvl = state.lvl;
+  const top = state.d.topArtists.slice(0, 5).map(([a]) => a);
+  await discoverFrom(top, job, lvl);
+  check(job);
+  await discoverByDescription(state.d.profile, job, lvl, state.d.tags, null);
+  check(job);
+  const vecs = await getTraitVecs();
+  const g = nameTags(state.d.tags, 3);
+  const sentence = [g.join(", "), ...descWeights(state.d.profile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
+  let textEmb = null;
+  try { plStatus("Matching songs against the playlist's description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
+  check(job);
+  traitStatsCache = null;
+  state.desc = { vecs, stats: traitStats(vecs), weights: descWeights(state.d.profile, state.d.tags.length > 0), textEmb, tags: state.d.tags, year: null, many: true };
+  const pick = () => pickArtists(state.target, state.exclude, state.seedKeys, lvl, state.desc, state.skip, PL_SHOW, state.targets);
+  let r = await pick();
+  check(job);
+  if (r.groups.length) {
+    const added = await snowball(r.groups, job, lvl);
+    check(job);
+    if (added) { traitStatsCache = null; state.desc.stats = traitStats(vecs); r = await pick(); }
+  }
+  Object.assign(state, { groups: r.groups, scorer: r.scorer });
+  noteShown(r.groups);
+}
+
+async function runPlaylist(more) {
+  if (plBusy) return;
+  if (finding) return plStatus("A song search is running above. Wait for it to finish (or cancel it) first.", true);
+  const job = (plJob = { cancelled: false });
+  plBusy = true; statusTarget = "plStatus";
+  plStatus(more ? "Finding 20 different songs…" : "Getting started…");
+  $("plCancel").classList.remove("hidden"); $("plFind").disabled = true; $("plMore").disabled = true;
+  try {
+    await warmUp();
+    if (more) {
+      const st = plState;
+      st.groups.forEach((g) => st.skip.add(g.key));
+      const r = await pickArtists(st.target, st.exclude, st.seedKeys, st.lvl, st.desc, st.skip, PL_SHOW, st.targets);
+      if (!r.groups.length) throw new Error("You've seen every artist Crate has found for this playlist. Press Find again to go looking for more.");
+      Object.assign(st, { groups: r.groups, scorer: r.scorer });
+      noteShown(r.groups);
+    } else {
+      let pl = playlist && playlist.key === plInputKey() && playlist.ids.every((id) => songs.has(id)) ? playlist : null;
+      if (!pl) pl = await loadPlaylist(job);
+      check(job);
+      const d = await describePlaylist(pl, job);
+      check(job);
+      renderPlaylistSummary(pl, d);
+      const targets = d.list.map((s) => s.emb);
+      plState = {
+        d, ids: d.list.map((s) => s.id), targets, target: average(targets), lvl: levelNow(),
+        exclude: new Set(d.list.map((s) => s.id)), seedKeys: new Set(d.list.map((s) => primaryArtist(s.artist))), skip: new Set(),
+        render: renderPlaylistResults,
+      };
+      await findForPlaylist(plState, job);
+    }
+    check(job);
+    renderPlaylistResults(plState);
+    job.shown = true;
+    await deepen(plState, job, 4);
+    renderPlaylistResults(plState);
+    plStatus(`${plState.shownSongs.length} songs that would fit on "${playlist.name}", from artists who aren't on it yet${plState.lvl.max !== Infinity ? ` (${plState.lvl.label.toLowerCase()})` : ""}.`);
+  } catch (e) {
+    if (isCancel(e) || job.cancelled) plStatus(job.shown ? "Stopped. Showing what Crate found so far." : "Cancelled.");
+    else plStatus(e.message, true);
+  } finally {
+    if (plJob === job) { plBusy = false; statusTarget = "findStatus"; $("plCancel").classList.add("hidden"); $("plFind").disabled = false; $("plMore").disabled = false; }
+  }
+}
+$("plFind").addEventListener("click", () => runPlaylist(false));
+$("plMore").addEventListener("click", () => { if (plState?.groups) runPlaylist(true); });
+$("plCancel").addEventListener("click", () => { if (!plBusy || !plJob) return; plJob.cancelled = true; resetAudioWorker(); plStatus("Cancelling…"); });
+$("plCopy").addEventListener("click", async () => {
+  const items = plState?.shownSongs || [];
+  const text = items.map((x) => `${x.s.title} - ${x.s.artist}`).join("\n");
+  try { await navigator.clipboard.writeText(text); $("plCopy").textContent = "Copied!"; }
+  catch { const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); $("plCopy").textContent = "Copied!"; }
+  setTimeout(() => ($("plCopy").textContent = "Copy list"), 1800);
+});
+if (playlist?.name) plStatus(`Last playlist: "${playlist.name}" (${playlist.ids.length} songs). Load it again or bring in a new one.`);
+try { const v = localStorage.getItem("crate.view"); if (v === "playlist") document.querySelector('[data-view="playlist"]').click(); } catch {}
+
 
 /* ---------- start ---------- */
 (async () => {
