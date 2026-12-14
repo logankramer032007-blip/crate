@@ -1,6 +1,7 @@
 // Crate's playlist helper (runs on Cloudflare Workers, free plan; deployed as "crate-spotify").
 // Browsers can't read Spotify or Apple Music pages directly, so Crate asks this helper instead:
 //   GET /?url=<Spotify or Apple Music playlist/album link>  ->  { name, tracks: [{ title, artist }] }
+//   GET /?yt=<artist and song>  ->  { videos: [{ id, title, secs }] }  (so the player can play the full song)
 // It reads the public pages and returns only song titles and artist names. Nothing is stored.
 // To change it: Cloudflare dashboard > Workers & Pages > crate-spotify > Edit code, paste this, Deploy.
 const ALLOWED_ORIGINS = ["https://logankramer032007-blip.github.io", "http://localhost:8000"];
@@ -41,9 +42,32 @@ async function appleMusic(req, link) {
   return reply(req, { name, kind: m[1], tracks });
 }
 
+// YouTube search results page: pull the first few videos (id, title, length) out of its JSON.
+async function youtube(req, q) {
+  let res;
+  try { res = await fetch("https://www.youtube.com/results?sp=EgIQAQ%253D%253D&search_query=" + encodeURIComponent(q), { headers: { ...UA, Cookie: "CONSENT=YES+1" }, cf: { cacheTtl: 86400, cacheEverything: true } }); } catch { return reply(req, { error: "Couldn't reach YouTube." }, 502); }
+  if (!res.ok) return reply(req, { error: `YouTube answered with an error (${res.status}).` }, 502);
+  const html = await res.text();
+  const videos = [], seen = new Set();
+  const re = /"videoRenderer":\{"videoId":"([\w-]{11})"/g;
+  let m;
+  while ((m = re.exec(html)) && videos.length < 6) {
+    if (seen.has(m[1])) continue; seen.add(m[1]);
+    const chunk = html.slice(m.index, m.index + 6000);
+    const title = ((chunk.match(/"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/) || [])[1] || "").replace(/\x5cu0026/g, "&").replace(/\\"/g, '"');
+    const len = (chunk.match(/"lengthText":\{[^}]*?"simpleText":"([\d:]+)"/) || [])[1] || "";
+    const secs = len ? len.split(":").reduce((a, b) => a * 60 + +b, 0) : null;
+    const channel = ((chunk.match(/"ownerText":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/) || [])[1] || "");
+    videos.push({ id: m[1], title, secs, channel });
+  }
+  return new Response(JSON.stringify({ videos }), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=86400", ...cors(req) } });
+}
+
 export default {
   async fetch(req) {
     if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
+    const yt = new URL(req.url).searchParams.get("yt");
+    if (yt) return youtube(req, yt.slice(0, 200));
     let link = new URL(req.url).searchParams.get("url") || "";
     if (/music\.apple\.com/i.test(link)) return appleMusic(req, link);
     // Short share links (spotify.link/..., spoti.fi/...) lead to the real playlist address.

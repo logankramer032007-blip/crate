@@ -172,6 +172,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <button id="cancelFind" class="hidden">Cancel</button>
   </div>
   <p id="findStatus" role="status"></p>
+  <div class="pbar hidden" id="findStatusBar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
 </section>
 
 <style>
@@ -216,7 +217,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   <p id="explainStatus" class="hint" role="status"></p>
   <ol id="resultList"></ol>
   <div id="fbS" class="fb hidden">
-    <h3>Want a different list, or more like this?</h3>
+    <h3>Want a different list?</h3>
     <div class="fbq">
       <label for="fbTextS">What was off about these songs? <span class="hint">Optional. Telling Crate makes your next list better.</span></label>
       <textarea id="fbTextS" rows="2" placeholder="e.g. too slow, too much rap, too mainstream, no Garbage"></textarea>
@@ -227,9 +228,10 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <button type="button" class="linkish fbback" data-fbshow="search">Answer the questions after all</button>
     <div class="findrow">
       <button class="main" data-fbgo="new" data-kind="search">Generate a new list</button>
-      <button data-fbgo="more" data-kind="search">More in this direction</button>
     </div>
-    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> changes course using your notes and the songs you ticked. <b>More in this direction</b> keeps going the way this list was heading (toward the songs you ticked, if any).</p>
+    <div class="pbar hidden" id="fbBarS" role="progressbar" aria-label="Loading the new list" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
+    <p class="hint fbmsg" id="fbMsgS" role="status"></p>
+    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> keeps the vibe and steers it toward the songs you ticked, away from the ones you didn't, and away from anything your notes say was off.</p>
   </div>
 </section>
 
@@ -291,6 +293,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <button id="plCancel" class="hidden">Cancel</button>
   </div>
   <p id="plStatus" role="status"></p>
+  <div class="pbar hidden" id="plStatusBar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
   <div id="plSummary" class="hidden" aria-live="polite"></div>
 </section>
 <section id="plResults" class="hidden" data-viewpanel="playlist">
@@ -308,7 +311,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <ol id="plSame" class="pllist"></ol>
   </div>
   <div id="fbP" class="fb hidden">
-    <h3>Want a different list, or more like this?</h3>
+    <h3>Want a different list?</h3>
     <div class="fbq">
       <label for="fbTextP">What was off about these songs? <span class="hint">Optional. Telling Crate makes your next list better.</span></label>
       <textarea id="fbTextP" rows="2" placeholder="e.g. too slow, too much rap, too mainstream, no Garbage"></textarea>
@@ -319,9 +322,10 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <button type="button" class="linkish fbback" data-fbshow="playlist">Answer the questions after all</button>
     <div class="findrow">
       <button class="main" data-fbgo="new" data-kind="playlist">Generate a new list</button>
-      <button data-fbgo="more" data-kind="playlist">More in this direction</button>
     </div>
-    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> changes course using your notes and the songs you ticked. <b>More in this direction</b> keeps going the way this list was heading (toward the songs you ticked, if any).</p>
+    <div class="pbar hidden" id="fbBarP" role="progressbar" aria-label="Loading the new list" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
+    <p class="hint fbmsg" id="fbMsgP" role="status"></p>
+    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> keeps the vibe and steers it toward the songs you ticked, away from the ones you didn't, and away from anything your notes say was off.</p>
   </div>
 </section>
 
@@ -353,6 +357,40 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=40"></script>
+<style>
+.pbar{position:relative;height:22px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden;margin:10px 0 0}
+.pbar i{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,#8d74e6,var(--acc));border-radius:999px;transition:width .4s ease}
+.pbar b{position:relative;display:block;text-align:center;font-size:12px;line-height:20px;font-weight:600;color:var(--ink);mix-blend-mode:difference}
+.fbmsg{margin:8px 0 0;min-height:0}
+.fbmsg:empty{display:none}
+body.hasplayer{padding-bottom:150px}
+.player{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#1a1627f2;backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"vid info close" "vid ctl ctl" "seek seek seek";gap:6px 12px;align-items:center}
+.ytwrap{grid-area:vid;width:200px;height:112px;border-radius:8px;overflow:hidden;background:#000;position:relative}
+.ytwrap iframe,.ytwrap #yt{width:100%;height:100%;display:block}
+.ytwrap img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pinfo{grid-area:info}
+.pinfo .pt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pinfo .pa{color:var(--mute);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.psrc{font-size:12px;color:var(--ok)}
+.pctl{grid-area:ctl;display:flex;gap:8px;align-items:center}
+.pctl button{width:48px;padding:0;font-size:18px}
+.pctl .pplay{background:var(--acc);color:#1a1330;border:0;width:56px}
+#pClose{grid-area:close;width:44px;padding:0;border:0;background:transparent;color:var(--mute)}
+.pseek{grid-area:seek;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.pseek input{flex:1;accent-color:var(--acc);height:28px}
+@media (max-width:560px){.ytwrap{width:128px;height:72px}body.hasplayer{padding-bottom:140px}}
+</style>
+<div id="player" class="player hidden" role="region" aria-label="Music player">
+  <div class="ytwrap"><div id="yt"></div><img id="pArt" alt=""></div>
+  <div class="pinfo"><div class="pt" id="pTitle"></div><div class="pa" id="pArtist"></div><div class="psrc" id="pSrc"></div></div>
+  <button id="pClose" aria-label="Close the player">✕</button>
+  <div class="pctl">
+    <button id="pPrev" aria-label="Previous song">⏮</button>
+    <button id="pPlay" class="pplay" aria-label="Play">▶</button>
+    <button id="pNext" aria-label="Next song">⏭</button>
+  </div>
+  <div class="pseek"><span id="pCur">0:00</span><input type="range" id="pSeek" min="0" max="1000" step="1" value="0" aria-label="Position in the song"><span id="pDur">0:00</span></div>
+</div>
+<script type="module" src="app.js?v=41"></script>
 </body>
 </html>
