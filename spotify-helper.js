@@ -23,8 +23,12 @@ const reply = (req, body, status = 200) =>
 export default {
   async fetch(req) {
     if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
-    const link = new URL(req.url).searchParams.get("url") || "";
-    const m = link.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(?:embed\/)?(playlist|album)\/([A-Za-z0-9]{22})/) ||
+    let link = new URL(req.url).searchParams.get("url") || "";
+    // Short share links (spotify.link/…, spoti.fi/…) redirect to the real playlist address.
+    if (/^https?:\/\/(spotify\.link|spoti\.fi)\/\w+/i.test(link)) {
+      try { const r = await fetch(link, { redirect: "follow" }); link = r.url + " " + (await r.text()).slice(0, 20000); } catch {}
+    }
+    const m = link.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(?:embed\/)?(?:user\/[^/\s]+\/)?(playlist|album)\/([A-Za-z0-9]{22})/) ||
       link.match(/spotify:(playlist|album):([A-Za-z0-9]{22})/);
     if (!m) return reply(req, { error: "That isn't a Spotify playlist or album link." }, 400);
     const [, kind, id] = m;
