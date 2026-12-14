@@ -226,7 +226,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   <div data-plpanel="link">
     <label for="plLink">Deezer playlist link</label>
     <input type="url" id="plLink" placeholder="https://www.deezer.com/playlist/1234567890">
-    <p class="hint" style="margin:6px 0 0">Spotify, Apple Music and YouTube don't let other websites read playlists. For those, use <b>Upload a file</b>.</p>
+    <p class="hint" style="margin:6px 0 0">Deezer playlist links work here. <b>Spotify:</b> copy the songs instead (see <b>Paste songs</b>). Apple Music and YouTube: use <b>Upload a file</b>.</p>
   </div>
   <div data-plpanel="file" class="hidden">
     <label for="plFile">Playlist file <span class="hint">CSV, TXT, XML or M3U</span></label>
@@ -241,8 +241,16 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     </details>
   </div>
   <div data-plpanel="paste" class="hidden">
-    <label for="plPaste">Songs <span class="hint">one per line, like "Crazy On You - Heart"</span></label>
-    <textarea id="plPaste" rows="6" placeholder="Crazy On You - Heart&#10;Dreams - Fleetwood Mac&#10;Barracuda - Heart"></textarea>
+    <label for="plPaste">Songs <span class="hint">one per line, like "Crazy On You - Heart", or Spotify song links</span></label>
+    <details class="howto" open>
+      <summary>From Spotify: copy the whole playlist in 3 steps</summary>
+      <ol>
+        <li>In the Spotify app on a computer (or open.spotify.com), open the playlist and click any song.</li>
+        <li>Press <b>Ctrl+A</b> (<b>⌘A</b> on a Mac) to select every song, then <b>Ctrl+C</b> (<b>⌘C</b>) to copy.</li>
+        <li>Click in the box below and paste (<b>Ctrl+V</b> / <b>⌘V</b>). You'll see a list of song links; that's right.</li>
+      </ol>
+    </details>
+    <textarea id="plPaste" rows="6" placeholder="Crazy On You - Heart&#10;Dreams - Fleetwood Mac&#10;https://open.spotify.com/track/…"></textarea>
   </div>
   <div class="under">
     <label for="under2">How underground? <span id="underLabel2" class="hint"></span></label>
@@ -301,6 +309,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=30"></script>
+<script type="module" src="app.js?v=32"></script>
 </body>
 </html>

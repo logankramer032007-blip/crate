@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=30", { type: "module" });
+  worker = new Worker("worker.js?v=32", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1635,7 +1635,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=30", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=32", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1820,12 +1820,81 @@ function parsePlaylist(text, fileName = "") {
     const ai = h.findIndex((x) => /^(artist name\(s\)|artist names?|artists?|artist\(s\)|album artist)$/.test(x));
     if (ti >= 0) return { name, items: rows.slice(1).map((r) => ({ title: (r[ti] || "").trim(), artist: ai >= 0 ? firstArtist(r[ai]) : "" })).filter((x) => x.title) };
   }
+  // Spotify song links (what you get when you select songs in Spotify and copy them).
+  const sp = spotifyIds(text);
+  if (sp.length) return { name: name || "Spotify playlist", items: sp.map((id) => ({ sp: id })) };
   // Anything else: one song per line ("Song - Artist", "Artist - Song", or just a title).
   return { name, items: text.split(/\r?\n/).map((l) => l.replace(/^\s*\d+[.)]\s*/, "").trim()).filter((l) => l && l.length < 200).map((q) => ({ q })) };
 }
 
+/* Spotify: other websites can't read a playlist, but each song link can be looked up one at a time.
+   Spotify's public embed info gives the title and cover art; the matching Deezer song is the one with
+   the same title whose album cover looks the same (that's how we know the artist). */
+const spotifyIds = (text) => [...new Set([...String(text).matchAll(/(?:open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/g)].map((m) => m[1]))];
+const spInfoCache = new Map();
+async function spotifyInfo(id) {
+  if (spInfoCache.has(id)) return spInfoCache.get(id);
+  const p = (async () => {
+    for (let i = 0; i < 3; i++) {
+      try {
+        const r = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${id}`)}`);
+        if (r.ok) { const j = await r.json(); return { title: j.title || "", cover: j.thumbnail_url || "" }; }
+      } catch {}
+      await sleep(800 * (i + 1));
+    }
+    return null;
+  })();
+  spInfoCache.set(id, p);
+  return p;
+}
+async function coverPrint(url) {
+  const img = new Image(); img.crossOrigin = "anonymous"; img.src = url;
+  await img.decode();
+  const c = document.createElement("canvas"); c.width = c.height = 16;
+  const x = c.getContext("2d"); x.drawImage(img, 0, 0, 16, 16);
+  const d = x.getImageData(0, 0, 16, 16).data, g = [];
+  for (let i = 0; i < d.length; i += 4) g.push((d[i] + d[i + 1] + d[i + 2]) / 3);
+  return g;
+}
+const coverDiff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+const bareTitle = (t) => norm(String(t).replace(/\(.*?\)|\[.*?\]|\s-\s.*$/g, ""));
+async function resolveSpotify(id) {
+  const info = await spotifyInfo(id);
+  if (!info?.title) return null;
+  // Search by the plain title ("Dreams", not "Dreams - 2004 Remaster"); extra words throw the search off.
+  const plain = String(info.title).replace(/\(.*?\)|\[.*?\]|\s-\s.*$/g, "").trim() || info.title;
+  const want = bareTitle(info.title), wantExtra = /\(|\[|\s-\s/.test(info.title);
+  let cands = [];
+  for (const q of [...new Set([plain, info.title])]) {
+    try { cands = ((await jsonp(`https://api.deezer.com/search/track?q=${encodeURIComponent(q)}&limit=25&output=jsonp`)).data || []).filter((t) => t.preview); } catch {}
+    cands = cands.filter((t) => bareTitle(t.title) === want || norm(t.title) === norm(info.title));
+    if (cands.length) break;
+  }
+  if (!cands.length) return null;
+  let mine = null;
+  try { if (info.cover) mine = await coverPrint(info.cover); } catch {}
+  const scored = [];
+  for (const t of cands.slice(0, 12)) {
+    let d = 60;
+    if (mine && t.album?.cover_small) { try { d = coverDiff(mine, await coverPrint(t.album.cover_small)); } catch {} }
+    // Same cover is the strong signal; a remix/live/remaster tag Spotify's title doesn't have counts against it.
+    const extra = !wantExtra && /\(|\[|\s-\s/.test(t.title) ? 35 : 0;
+    scored.push({ t, score: d + extra });
+  }
+  scored.sort((a, b) => a.score - b.score);
+  const best = scored[0];
+  // No close cover match: trust it only if the closest cover and Deezer's most popular exact-title result
+  // are the same artist (two separate signals agreeing), or the title is distinctive and unique.
+  if (best.score > 55) {
+    const agree = primaryArtist(cands[0].artist?.name || "") === primaryArtist(best.t.artist?.name || "");
+    if (!agree && !(cands.length === 1 && want.length > 8)) return null;
+  }
+  return fromDeezer(best.t);
+}
+
 /* finding each playlist song and listening to it */
 async function resolveTrack(it) {
+  if (it.sp) return resolveSpotify(it.sp);
   const known = it.title && it.artist ? [...songs.values()].find((s) => songKey(s) === songKey(it)) : null;
   if (known) return known;
   const tries = it.title && it.artist ? [`artist:"${it.artist}" track:"${it.title}"`, `${it.title} ${it.artist}`] : [it.q];
@@ -1865,13 +1934,16 @@ async function loadPlaylist(job) {
   if (plTab === "link") {
     const url = $("plLink").value.trim();
     if (!url) throw new Error("Paste a playlist link first.");
-    if (/spotify\.com|spotify:/i.test(url)) throw new Error("Spotify doesn't let other websites read playlists. Export it as a file at exportify.app (free), then use the \"Upload a file\" option.");
-    if (/music\.apple\.com/i.test(url)) throw new Error("Apple Music doesn't let other websites read playlists. In the Music app on a computer, select the playlist and choose File › Library › Export Playlist, then use \"Upload a file\".");
+    if (spotifyIds(url).length) { ({ items } = parsePlaylist($("plLink").value)); name = "Spotify songs"; }
+    else if (/spotify\.com|spotify:/i.test(url)) throw new Error("Spotify won't let other websites open a playlist link, but you can copy its songs: in Spotify (the app or open.spotify.com), open the playlist, click any song, press Ctrl+A (⌘A on a Mac) to select them all, press Ctrl+C (⌘C) to copy, then paste into \"Paste songs\" here.");
+    else if (/music\.apple\.com/i.test(url)) throw new Error("Apple Music doesn't let other websites read playlists. In the Music app on a computer, select the playlist and choose File › Library › Export Playlist, then use \"Upload a file\".");
     if (/youtube\.com|youtu\.be|soundcloud\.com/i.test(url)) throw new Error("That service doesn't let other websites read playlists. Convert it to a CSV file with tunemymusic.com, then use \"Upload a file\".");
     if (/deezer\.page\.link|link\.deezer\.com/i.test(url)) throw new Error("That's a Deezer share link. Open it, then copy the full address from your browser (deezer.com/…/playlist/…) and paste that.");
-    plStatus("Opening the Deezer playlist…");
-    const d = await deezerPlaylist(url);
-    name = d.name; direct = d.tracks.filter((t) => t.preview);
+    if (!items.length) {
+      plStatus("Opening the Deezer playlist…");
+      const d = await deezerPlaylist(url);
+      name = d.name; direct = d.tracks.filter((t) => t.preview);
+    }
   } else if (plTab === "file") {
     const f = $("plFile").files[0];
     if (!f) throw new Error("Choose a playlist file first.");
@@ -1884,11 +1956,11 @@ async function loadPlaylist(job) {
     const text = $("plPaste").value.trim();
     if (!text) throw new Error("Paste some songs first, one per line.");
     ({ items } = parsePlaylist(text));
-    name = "Pasted playlist";
+    name = items[0]?.sp ? "Spotify playlist" : "Pasted playlist";
   }
   const total = direct ? direct.length : items.length;
   const work = direct ? spreadPick(direct, PL_MAX).map((t) => ({ track: t })) : spreadPick(items, PL_MAX);
-  const ids = [], missed = [];
+  const ids = [], missed = [], resolvedKeys = [];
   let n = 0;
   // Look songs up a few at a time; listening happens one at a time on your device.
   const lookups = work.map((it) => it.track ? Promise.resolve(fromDeezer(it.track)) : null);
@@ -1899,7 +1971,8 @@ async function loadPlaylist(job) {
     const c = await lookup(i);
     check(job);
     n++;
-    const label = work[i].track ? `${work[i].track.title} by ${work[i].track.artist?.name}` : work[i].title ? `${work[i].title} by ${work[i].artist || "?"}` : work[i].q;
+    const label = work[i].track ? `${work[i].track.title} by ${work[i].track.artist?.name}` : work[i].sp ? `"${(await spotifyInfo(work[i].sp))?.title || "a Spotify song"}"` : work[i].title ? `${work[i].title} by ${work[i].artist || "?"}` : work[i].q;
+    if (c && work[i].sp) resolvedKeys.push(songKey(c));
     if (!c) { missed.push(label); continue; }
     plStatus(`Listening to your playlist: ${c.title} by ${c.artist} (${n} of ${work.length})…`);
     try {
@@ -1922,6 +1995,15 @@ async function loadPlaylist(job) {
   if (ids.length < 3) throw new Error(`Only found ${ids.length} of the songs, which isn't enough to learn the playlist's vibe.`);
   const allKeys = direct ? direct.map((t) => songKey(fromDeezer(t))) : items.filter((it) => it.title).map((it) => songKey({ title: it.title, artist: it.artist || "" }));
   const allQs = direct ? [] : items.filter((it) => it.q).map((it) => norm(it.q));
+  allKeys.push(...resolvedKeys);
+  // Spotify songs Crate didn't sample: grab their titles so they're never suggested back to you.
+  const spRest = items.filter((it) => it.sp && !work.includes(it));
+  for (let i = 0; i < spRest.length; i += 6) {
+    check(job);
+    plStatus(`Noting the rest of the playlist's songs (${Math.min(i + 6, spRest.length)} of ${spRest.length})…`);
+    const infos = await Promise.all(spRest.slice(i, i + 6).map((it) => spotifyInfo(it.sp)));
+    for (const inf of infos) if (inf?.title) allQs.push(norm(inf.title));
+  }
   playlist = { name, ids, missed, total, source, key: plInputKey(), allKeys, allQs };
   savePlaylist();
   return playlist;
