@@ -70,7 +70,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=44", { type: "module" });
+  worker = new Worker("worker.js?v=45", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1330,7 +1330,7 @@ function groupFor(key, scorer, exclude) {
 }
 async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, skip = new Set(), n = ARTISTS, targets = null, job = null) {
   const mine = myArtists(), scorer = makeScorer(target, exclude, desc, targets);
-  const ARTISTS_WANTED = n, CHECK = Math.max(18, n + 6);
+  const ARTISTS_WANTED = n, CHECK = Math.max(40, n + 20); // most checks are answered from the saved cache
   const keys = [...songsByArtist().keys()].filter((k) => k && !seedKeys.has(k) && !skip.has(k));
   // Artists you've already been shown slide down a bit each time, so repeat searches bring new names.
   // Sharing a producer with your songs, or being played by the same listeners, is a strong hint of the
@@ -1350,35 +1350,43 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   }
   // Same general sound means the same kind of music: check the top candidates' genre tags (and era)
   // against your song's, push matches up, and drop the ones with nothing in common.
+  // Artist size first (it's quick), so the slower genre checks are spent on artists that can be shown.
+  let shortBy = 0;
+  if (lvl.max !== Infinity) {
+    const names = fresh.slice(0, 50).map((g) => g.name);
+    for (let i = 0; i < names.length; i += 25) { await lookupFans(names.slice(i, i + 25)); check(job); }
+    const fit = fresh.filter((g) => fitsLevel(g.key, lvl));
+    shortBy = Math.max(0, ARTISTS_WANTED - fit.length);
+    // Not enough at this level yet: fill with the smallest of the rest, so there's still something to hear.
+    const rest = fresh.filter((g) => !fit.includes(g)).sort((a, b) => (fans[a.key] ?? 9e9) - (fans[b.key] ?? 9e9));
+    fresh = [...fit, ...rest.slice(0, shortBy)];
+  }
+  // Same general sound means the same kind of music. Going down the list, check each artist's genre tags
+  // (and era) against your song's, until there are enough that fit: nobody unchecked reaches the list.
   if (desc?.tags?.length && fresh.length) {
-    const top = fresh.slice(0, CHECK);
+    // Wrong-artist checks: an artist MusicBrainz doesn't know at all is often a name mix-up (or too obscure
+    // to vouch for), so it's pushed down; one from a different genre, or from another era with no genre
+    // in common, is dropped unless listeners or a shared producer vouch for it.
+    const bonus = (g) => (g.genre == null ? (g.unknown ? -0.35 : -0.1) : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
+    const clash = (g) => !vouched(g) && ((g.genre != null && g.genre < 0.1) || (g.era != null && g.era > 25 && (g.genre == null || g.genre < 0.2)));
+    const passed = [], checked = [];
     let k = 0;
-    for (const g of top) {
+    for (const g of fresh) {
+      if (passed.length >= ARTISTS_WANTED + 8 || checked.length >= CHECK) break;
       check(job);
       if (!mbCache[g.key]) { k++; status(`Checking what kind of music each match is (${k})…`); }
       const info = await mbArtist(g.name);
       g.genre = genreSim(desc.tags, info.tags);
       g.era = info.begin && desc.year ? Math.abs(info.begin - desc.year) : null;
       g.begin = info.begin || null;
-      g.unknown = !info.failed && !info.found; // MusicBrainz has never heard of this name
+      g.unknown = !info.failed && info.found === false; // MusicBrainz has never heard of this name
+      g.adj = vouched(g) ? Math.max(0, scorer.scale * bonus(g)) : scorer.scale * bonus(g);
+      checked.push(g);
+      if (!clash(g)) passed.push(g);
     }
-    // Wrong-artist checks: an artist MusicBrainz doesn't know at all is often a name mix-up (or too obscure to
-    // vouch for), so it needs a clearly better sound match; one from a different genre AND era is dropped.
-    const bonus = (g) => (g.genre == null ? (g.unknown ? -0.35 : -0.1) : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
-    for (const g of top) g.adj = vouched(g) ? Math.max(0, scorer.scale * bonus(g)) : scorer.scale * bonus(g);
-    const clash = (g) => !vouched(g) && ((g.genre != null && g.genre < 0.1) || (g.era != null && g.era > 30 && (g.genre == null || g.genre < 0.2)));
-    const keep = top.filter((g) => !clash(g));
-    fresh = (keep.length >= ARTISTS_WANTED ? keep : top).concat(fresh.slice(CHECK)).sort((a, b) => rank(b) - rank(a));
-  }
-  let shortBy = 0;
-  if (lvl.max !== Infinity) {
-    await lookupFans(fresh.slice(0, ARTISTS_WANTED + 15).map((g) => g.name));
-    check(job);
-    const fit = fresh.filter((g) => fitsLevel(g.key, lvl));
-    shortBy = Math.max(0, ARTISTS_WANTED - fit.length);
-    // Not enough at this level yet: fill with the smallest of the rest, so there's still something to hear.
-    const rest = fresh.filter((g) => !fit.includes(g)).sort((a, b) => (fans[a.key] ?? 9e9) - (fans[b.key] ?? 9e9));
-    fresh = [...fit, ...rest.slice(0, shortBy)];
+    // Too few fit: top up with the closest of the rest, rather than show a short list.
+    const extra = checked.filter((g) => !passed.includes(g)).sort((a, b) => rank(b) - rank(a)).slice(0, Math.max(0, ARTISTS_WANTED - passed.length));
+    fresh = [...passed, ...extra].sort((a, b) => rank(b) - rank(a));
   }
   // New artists first; only fall back to artists you know if there aren't 10 new ones yet.
   const out = fresh.slice(0, ARTISTS_WANTED);
@@ -2226,7 +2234,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=44", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=45", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
