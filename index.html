@@ -408,9 +408,8 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .fbmsg:empty{display:none}
 body.hasplayer{padding-bottom:150px}
 .player{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#1a1627f2;backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"vid info close" "vid ctl ctl" "seek seek seek";gap:6px 12px;align-items:center}
-.ytwrap{grid-area:vid;width:200px;height:112px;border-radius:8px;overflow:hidden;background:#000;position:relative}
-.ytwrap iframe,.ytwrap #yt{width:100%;height:100%;display:block}
-.ytwrap img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pcover{grid-area:vid;width:96px;height:96px;border-radius:10px;overflow:hidden;background:var(--line)}
+.pcover img{width:100%;height:100%;object-fit:cover;display:block}
 .pinfo{grid-area:info}
 .pinfo .pt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pinfo .pa{color:var(--mute);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -421,10 +420,10 @@ body.hasplayer{padding-bottom:150px}
 #pClose{grid-area:close;width:44px;padding:0;border:0;background:transparent;color:var(--mute)}
 .pseek{grid-area:seek;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
 .pseek input{flex:1;accent-color:var(--acc);height:28px}
-@media (max-width:560px){.ytwrap{width:128px;height:72px}body.hasplayer{padding-bottom:140px}}
+@media (max-width:560px){.pcover{width:72px;height:72px}body.hasplayer{padding-bottom:140px}}
 </style>
 <div id="player" class="player hidden" role="region" aria-label="Music player">
-  <div class="ytwrap"><div id="yt"></div><img id="pArt" alt=""></div>
+  <div class="pcover"><img id="pArt" alt=""></div>
   <div class="pinfo"><div class="pt" id="pTitle"></div><div class="pa" id="pArtist"></div><div class="psrc" id="pSrc"></div></div>
   <button id="pClose" aria-label="Close the player">✕</button>
   <div class="pctl">
@@ -434,6 +433,6 @@ body.hasplayer{padding-bottom:150px}
   </div>
   <div class="pseek"><span id="pCur">0:00</span><input type="range" id="pSeek" min="0" max="1000" step="1" value="0" aria-label="Position in the song"><span id="pDur">0:00</span></div>
 </div>
-<script type="module" src="app.js?v=47"></script>
+<script type="module" src="app.js?v=48"></script>
 </body>
 </html>

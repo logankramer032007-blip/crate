@@ -70,7 +70,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=47", { type: "module" });
+  worker = new Worker("worker.js?v=48", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -2031,66 +2031,38 @@ function renderResults(state) {
     ol.append(li);
   });
 }
-/* ---------- the player: full songs from YouTube's official embedded player, with the 30-second preview as a fallback ---------- */
-const P = { queue: [], i: -1, mode: null, audio: null, yt: null, seq: 0, dragging: false, playing: false };
-let ytIds = {};
-try { ytIds = JSON.parse(localStorage.getItem("crate.yt")) || {}; } catch {}
+/* ---------- the player: 30-second previews, no ads ---------- */
+// Apple's previews are cut around the chorus, so they nearly always have vocals; Deezer's are often a
+// stretch of the intro. So the player uses Apple's preview of a song whenever Apple has it.
+const P = { queue: [], i: -1, el: null, seq: 0, dragging: false, playing: false, mode: null, unlocked: false };
+try { localStorage.removeItem("crate.yt"); } catch {} // left over from the old YouTube player
 const fmtTime = (t) => !isFinite(t) || t < 0 ? "0:00" : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-// Find the song on YouTube (through Crate's helper) and rank the results: the artist's own channel and the
-// studio version first; live takes, covers, remixes, sped-up and karaoke versions last.
-async function findVideos(s) {
-  if (ytIds[s.id]) return ytIds[s.id];
-  let data = null;
-  try {
-    const r = await fetch(`${SPOTIFY_HELPER}/?yt=${encodeURIComponent(`${artistHead(s.artist)} ${s.title}`)}`);
-    if (r.ok) data = await r.json();
-  } catch {}
-  const vids = data?.videos || [];
-  if (!vids.length) return [];
-  const a = primaryArtist(s.artist), t = norm(s.title.replace(/\s*[([].*?[)\]]/g, ""));
-  const bad = /\b(live|cover|remix|karaoke|reaction|slowed|sped ?up|nightcore|8d|instrumental|tutorial|lesson|piano version|acoustic)\b/i;
-  const score = (v) => {
-    const vt = norm(v.title), ch = norm(v.channel || "");
-    let x = 0;
-    if (ch === a || ch === `${a} topic` || ch.replace(/vevo$/, "").trim() === a.replace(/ /g, "")) x += 4;
-    else if (ch.includes(a) || vt.includes(a)) x += 1.5;
-    if (vt.includes(t)) x += 2;
-    if (/official (audio|music video|video)|\baudio\b/i.test(v.title)) x += 1;
-    if (bad.test(v.title) && !bad.test(s.title)) x -= 4;
-    if (v.secs && v.secs > 900) x -= 3; // hour-long mixes and full albums
-    return x;
-  };
-  const ids = vids.map((v) => ({ id: v.id, x: score(v) })).filter((v) => v.x > 0).sort((p, q) => q.x - p.x).map((v) => v.id).slice(0, 4);
-  ytIds[s.id] = ids;
-  try { localStorage.setItem("crate.yt", JSON.stringify(ytIds)); } catch {}
-  return ids;
+function audioEl() {
+  if (!P.el) {
+    const a = new Audio(); a.preload = "auto";
+    a.onplay = () => { if (P.mode) { P.playing = true; paintButtons(); } };
+    a.onpause = () => { P.playing = false; paintButtons(); };
+    a.onended = () => { P.playing = false; if (P.mode) step(1); };
+    P.el = a;
+  }
+  return P.el;
 }
-let ytApi = null;
-function loadYT() {
-  if (ytApi) return ytApi;
-  ytApi = new Promise((res, rej) => {
-    if (window.YT && window.YT.Player) return res(window.YT);
-    window.onYouTubeIframeAPIReady = () => res(window.YT);
-    const sc = document.createElement("script"); sc.src = "https://www.youtube.com/iframe_api"; sc.onerror = () => { ytApi = null; rej(new Error("no youtube")); };
-    document.head.append(sc);
-  });
-  return ytApi;
+// Phones only let a page make sound right after a tap, so the one shared player is woken up during the tap
+// itself; after that it can switch songs freely (skip, next song, play in order).
+const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+function unlockAudio() {
+  if (P.unlocked) return;
+  P.unlocked = true;
+  const a = audioEl();
+  if (!a.src) { a.muted = true; a.src = SILENT; a.play().then(() => { a.pause(); a.muted = false; }).catch(() => { a.muted = false; }); }
 }
-const ytHandlers = { state: null, error: null };
-async function ytPlayer() {
-  if (P.yt) return P.yt;
-  const YT = await loadYT();
-  return new Promise((res) => {
-    const pl = new YT.Player("yt", {
-      width: "200", height: "112",
-      playerVars: { autoplay: 1, playsinline: 1, controls: 0, rel: 0, modestbranding: 1, disablekb: 1, fs: 0, iv_load_policy: 3 },
-      events: {
-        onReady: () => { P.yt = pl; res(pl); },
-        onStateChange: (e) => ytHandlers.state && ytHandlers.state(e.data),
-        onError: (e) => ytHandlers.error && ytHandlers.error(e.data),
-      },
-    });
-  });
+async function applePreview(s) {
+  if (String(s.id).startsWith("am:")) return s.previewUrl;
+  if (s.applePreview !== undefined) return s.applePreview;
+  const hit = (await appleMatches(s)).find((x) => x.previewUrl);
+  s.applePreview = hit ? hit.previewUrl : "";
+  const cur = songs.get(s.id); if (cur) cur.applePreview = s.applePreview;
+  return s.applePreview;
 }
 function songButtons() { return [...document.querySelectorAll("button.play")]; }
 function paintButtons() {
@@ -2105,8 +2077,8 @@ function paintButtons() {
   $("pPrev").disabled = P.i <= 0 && P.pos() < 3;
   $("pNext").disabled = P.i >= P.queue.length - 1;
 }
-P.pos = () => P.mode === "yt" && P.yt?.getCurrentTime ? P.yt.getCurrentTime() || 0 : P.audio ? P.audio.currentTime || 0 : 0;
-P.dur = () => P.mode === "yt" && P.yt?.getDuration ? P.yt.getDuration() || 0 : P.audio ? P.audio.duration || 0 : 0;
+P.pos = () => (P.mode && P.el ? P.el.currentTime || 0 : 0);
+P.dur = () => (P.mode && P.el ? P.el.duration || 0 : 0);
 setInterval(() => {
   if (!P.mode || P.dragging) return;
   const d = P.dur(), t = P.pos();
@@ -2114,10 +2086,9 @@ setInterval(() => {
   $("pSeek").value = d ? String(Math.round((t / d) * 1000)) : "0";
 }, 250);
 function stopAll() {
-  if (P.audio) { P.audio.onended = null; P.audio.pause(); P.audio = null; }
-  if (P.yt?.stopVideo) { try { P.yt.stopVideo(); } catch {} }
-  ytHandlers.state = ytHandlers.error = null;
-  P.mode = null; P.playing = false;
+  P.mode = null;
+  if (P.el) { P.el.onerror = null; P.el.pause(); }
+  P.playing = false;
 }
 function showBar(s) {
   $("player").classList.remove("hidden"); document.body.classList.add("hasplayer");
@@ -2129,70 +2100,40 @@ function showBar(s) {
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, artwork: s.artwork ? [{ src: s.artwork, sizes: "512x512" }] : [] }); } catch {}
   }
 }
-// Play the song at place i in the list on screen: the full song if YouTube has it, otherwise the preview.
+// Play the song at place i in the list on screen.
 async function playAt(i) {
   stopAll();
   const s = P.queue[i]; if (!s) return;
   P.i = i;
   const seq = ++P.seq;
-  showBar(s); $("pSrc").textContent = "Finding the full song…"; paintButtons();
-  const ids = await findVideos(s);
+  showBar(s); $("pSrc").textContent = "Loading the preview…"; paintButtons();
+  let first = null;
+  try { first = await applePreview(s); } catch {}
   if (seq !== P.seq) return;
-  if (ids.length && await playYT(ids, seq)) return;
-  if (seq !== P.seq) return;
-  playPreview(s, seq);
-  const next = P.queue[i + 1]; if (next) findVideos(next); // get the next one ready
+  playPreview(s, seq, first);
+  const next = P.queue[i + 1]; if (next) applePreview(next).catch(() => {}); // get the next one ready
 }
-async function playYT(ids, seq) {
-  let yt;
-  try { yt = await ytPlayer(); } catch { return false; }
-  if (seq !== P.seq) return true;
-  for (const id of ids) {
-    const r = await new Promise((res) => {
-      let settled = false;
-      const done = (v) => { if (!settled) { settled = true; clearTimeout(t); res(v); } };
-      ytHandlers.error = () => done("error"); // blocked from embedding, removed, or private: try the next video
-      ytHandlers.state = (st) => {
-        if (st === 1) { P.playing = true; done("ok"); paintButtons(); if (P.mode === "yt") $("pSrc").textContent = "Full song · from YouTube"; }
-        else if (st === 2) { P.playing = false; paintButtons(); }
-        else if (st === 0) { P.playing = false; paintButtons(); if (P.mode === "yt") step(1); }
-      };
-      // YouTube sometimes plays a short ad first. Phones may also wait for a tap before playing;
-      // the song is loaded either way, and the ▶ button starts it.
-      const t = setTimeout(() => done("waiting"), 7000);
-      P.mode = "yt";
-      $("pArt").classList.add("hidden");
-      yt.loadVideoById(id);
-    });
-    if (seq !== P.seq) return true;
-    if (r === "ok") { $("pSrc").textContent = "Full song · from YouTube"; break; }
-    if (r === "waiting") { $("pSrc").textContent = "Full song · loading (YouTube may show a short ad first)"; break; }
-    P.mode = null;
-  }
-  if (!P.mode) { $("pArt").classList.remove("hidden"); return false; }
-  const next = P.queue[P.i + 1]; if (next) findVideos(next);
-  return true;
-}
-function playPreview(s, seq) {
+function playPreview(s, seq, first) {
   P.mode = "audio";
-  $("pArt").classList.remove("hidden");
-  $("pSrc").textContent = "30-second preview · the full song wasn't available";
-  const start = (url, retry) => {
-    if (!url) { $("pSrc").textContent = "This song can't be played here. Use the links to open it."; return; }
-    const a = (P.audio = new Audio(url));
-    a.onplay = () => { P.playing = true; paintButtons(); };
-    a.onpause = () => { P.playing = false; paintButtons(); };
-    a.onended = () => { P.playing = false; if (P.audio === a) step(1); };
-    a.play().catch(async () => {
-      // An expired Deezer link: get a fresh one and try once more.
-      if (retry && P.audio === a && seq === P.seq) { const u = await freshPreview(s); if (u && u !== url && P.audio === a) start(u, false); }
-    });
+  const a = audioEl();
+  const urls = [...new Set([first, s.previewUrl].filter(Boolean))];
+  let k = 0, refreshed = false;
+  const next = async () => {
+    if (seq !== P.seq) return;
+    let u = urls[k++];
+    // Deezer's preview links expire: ask for a fresh one once.
+    if (!u && !refreshed) { refreshed = true; u = await freshPreview(s); if (seq !== P.seq) return; if (urls.includes(u)) u = null; }
+    if (!u) { $("pSrc").textContent = "This song's preview isn't available. Use the links to open it."; P.playing = false; paintButtons(); return; }
+    a.onerror = () => next(); // this copy wouldn't load: try the next one
+    a.src = u;
+    a.play().catch((e) => { if (e.name === "NotAllowedError" && seq === P.seq) $("pSrc").textContent = "30-second preview · press ▶ to play"; });
   };
-  start(s.previewUrl, true);
+  $("pSrc").textContent = "30-second preview";
+  next();
 }
 function pauseResume() {
-  if (P.mode === "yt" && P.yt) { if (P.playing) P.yt.pauseVideo(); else P.yt.playVideo(); }
-  else if (P.mode === "audio" && P.audio) { if (P.playing) P.audio.pause(); else P.audio.play().catch(() => {}); }
+  if (!P.mode || !P.el) return;
+  if (P.playing) P.el.pause(); else P.el.play().catch(() => {});
 }
 function step(d) {
   const j = P.i + d;
@@ -2206,6 +2147,7 @@ function playButton(song) {
   return b;
 }
 function togglePlay(song, btn) {
+  unlockAudio();
   const cur = P.queue[P.i];
   if (cur && cur.id === song.id && P.mode) return pauseResume();
   // The queue is every song in the list this button sits in, in order, so ⏭ moves through the results.
@@ -2215,15 +2157,15 @@ function togglePlay(song, btn) {
   const i = P.queue.findIndex((x) => x.id === song.id);
   playAt(i < 0 ? 0 : i);
 }
-$("pPlay").addEventListener("click", () => { if (P.mode) pauseResume(); else if (P.queue[P.i]) playAt(P.i); });
+$("pPlay").addEventListener("click", () => { unlockAudio(); if (P.mode) pauseResume(); else if (P.queue[P.i]) playAt(P.i); });
 $("pNext").addEventListener("click", () => step(1));
-$("pPrev").addEventListener("click", () => { if (P.pos() > 3) { if (P.mode === "yt") P.yt.seekTo(0, true); else if (P.audio) P.audio.currentTime = 0; } else step(-1); });
+$("pPrev").addEventListener("click", () => { if (P.pos() > 3 && P.el) P.el.currentTime = 0; else step(-1); });
 $("pClose").addEventListener("click", () => { P.seq++; stopAll(); paintButtons(); $("player").classList.add("hidden"); document.body.classList.remove("hasplayer"); });
 const seekEl = $("pSeek");
 seekEl.addEventListener("input", () => { P.dragging = true; $("pCur").textContent = fmtTime((seekEl.value / 1000) * P.dur()); });
 seekEl.addEventListener("change", () => {
   const t = (seekEl.value / 1000) * P.dur();
-  if (P.mode === "yt" && P.yt) P.yt.seekTo(t, true); else if (P.audio) P.audio.currentTime = t;
+  if (P.mode && P.el) P.el.currentTime = t;
   P.dragging = false;
 });
 if ("mediaSession" in navigator) {
@@ -2250,7 +2192,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=47", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=48", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
