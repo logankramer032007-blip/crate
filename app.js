@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=34", { type: "module" });
+  worker = new Worker("worker.js?v=36", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1046,6 +1046,8 @@ function makeScorer(target, exclude, desc, targets = null) {
   const T = taste ? spread(all.map((s) => dot(taste, s.emb))) : null;
   const D = desc ? spread(all.map((s) => descScoreOf(desc.weights, profFor(s)))) : null;
   const X = desc?.textEmb ? spread(all.map((s) => dot(desc.textEmb, s.emb))) : null;
+  const avoidOf = (e) => Math.max(...desc.avoid.map((a) => dot(a, e)));
+  const V = desc?.avoid?.length ? spread(all.map((s) => avoidOf(s.emb))) : null;
   const scorer = (s) => {
     const sim = simOf(s.emb);
     const za = (sim - A.m) / A.sd;
@@ -1054,7 +1056,8 @@ function makeScorer(target, exclude, desc, targets = null) {
     const zd = desc ? (descScoreOf(desc.weights, prof) - D.m) / D.sd : 0;
     const zx = X ? (dot(desc.textEmb, s.emb) - X.m) / X.sd : zd;
     // Sound match 40%, fits the breakdown 30%, matches the written description 20%, your taste 10%.
-    const mix = desc ? 0.4 * za + 0.3 * zd + 0.2 * zx + 0.1 * zt : (taste ? 0.85 * za + 0.15 * zt : za);
+    const zv = V ? (avoidOf(s.emb) - V.m) / V.sd : 0;
+    const mix = (desc ? 0.4 * za + 0.3 * zd + 0.2 * zx + 0.1 * zt : (taste ? 0.85 * za + 0.15 * zt : za)) - 0.25 * zv;
     return { sim, prof, fit: desc ? (zd + zx) / 2 : 0, score: A.m + A.sd * mix };
   };
   scorer.scale = A.sd; scorer.mean = A.m;
@@ -1524,6 +1527,7 @@ function renderResults(state) {
   $("results").dataset.filled = groups.length ? "1" : "";
   if (!keepWhy.length) { $("explainSummary").textContent = ""; $("explainSummary").classList.add("hidden"); $("explainStatus").textContent = ""; }
   const ghi = Math.max(...groups.map((g) => g.score)), glo = Math.min(...groups.map((g) => g.score));
+  setTimeout(() => renderFeedback("search"), 0);
   groups.forEach((g, gi) => {
     const li = document.createElement("li"); li.className = "acard"; li.dataset.key = g.key;
     const head = document.createElement("div"); head.className = "ahead";
@@ -1635,7 +1639,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=34", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=36", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -2144,6 +2148,7 @@ function renderPlaylistResults(state) {
   $("plSameBox").classList.toggle("hidden", !same.length);
   const ol2 = $("plSame"); ol2.textContent = "";
   same.forEach((x, i) => ol2.append(plRow(x, i, state, true)));
+  setTimeout(() => renderFeedback("playlist"), 0);
 }
 // Songs by artists already on the playlist that it doesn't have yet, kept only if they fit its vibe.
 async function sameArtistPicks(state, job) {
@@ -2275,6 +2280,236 @@ $("plCopy").addEventListener("click", async () => {
 });
 if (playlist?.name) plStatus(`Last playlist: "${playlist.name}" (${playlist.ids.length} songs). Load it again or bring in a new one.`);
 try { const v = localStorage.getItem("crate.view"); if (v === "playlist") document.querySelector('[data-view="playlist"]').click(); } catch {}
+
+
+/* ---------- feedback: tell Crate what was off, tick what you liked, then get a new list or more of the same ---------- */
+const FB = {
+  search: { box: "fbS", text: "fbTextS", checks: "fbChecksS", status: "findStatus" },
+  playlist: { box: "fbP", text: "fbTextP", checks: "fbChecksP", status: "plStatus" },
+};
+// The songs a list showed, for the "songs you liked" checklist.
+function shownSongsFor(kind) {
+  if (kind === "search") {
+    const st = lastSearch?.state;
+    return st ? st.groups.flatMap((g) => g.songs.map((x) => ({ s: x.s, key: g.key, name: g.name }))) : [];
+  }
+  if (!plState) return [];
+  return [...(plState.shownSongs || []), ...(plState.same || [])].map((x) => ({ s: x.s, key: primaryArtist(x.s.artist), name: x.s.artist }));
+}
+function renderFeedback(kind) {
+  const f = FB[kind];
+  const box = $(f.box);
+  const items = shownSongsFor(kind);
+  box.classList.toggle("hidden", !items.length);
+  const list = $(f.checks);
+  const was = new Set([...list.querySelectorAll("input:checked")].map((c) => c.value));
+  list.textContent = "";
+  items.forEach((x, i) => {
+    const id = `${f.checks}-${i}`;
+    const row = document.createElement("label"); row.className = "fbrow"; row.htmlFor = id;
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = id; cb.value = x.s.id; cb.checked = was.has(x.s.id);
+    const t = document.createElement("span"); t.textContent = `${x.s.title} — ${x.s.artist}`;
+    row.append(cb, t); list.append(row);
+  });
+}
+document.querySelectorAll("[data-fbskip]").forEach((b) => b.addEventListener("click", () => {
+  const f = FB[b.dataset.fbskip];
+  $(f.text).value = "";
+  $(f.box).querySelectorAll("input[type=checkbox]").forEach((c) => (c.checked = false));
+  $(f.box).classList.add("skipped");
+}));
+document.querySelectorAll("[data-fbshow]").forEach((b) => b.addEventListener("click", () => $(FB[b.dataset.fbshow].box).classList.remove("skipped")));
+
+// Everyday words for sounds -> the traits Crate listens for.
+const FEEL_WORDS = [
+  [/\b(rap|rapping|rapper|rappers|bars|hip.?hop)\b/, ["rapping", "hip hop", "trap", "boom-bap", "cloud rap"]],
+  [/\btrap\b/, ["trap", "rattling trap hi-hats"]],
+  [/\b(slow|sluggish|draggy|drags)\b/, ["slow", "very slow", "gentle and low-key"]],
+  [/\b(fast|upbeat|energetic|hype|high energy|danceable|dancey)\b/, ["fast and upbeat", "high-energy", "danceable"]],
+  [/\b(sad|depressing|melancholy|melancholic|gloomy|mopey)\b/, ["melancholic", "heartbroken", "lonely"]],
+  [/\b(happy|cheerful|bubbly|upbeat mood|positive)\b/, ["uplifting", "playful and quirky", "hopeful and warm"]],
+  [/\b(dark|moody|creepy|eerie)\b/, ["dark and brooding", "eerie and haunting"]],
+  [/\b(chill|mellow|calm|relaxing|soft|quiet|gentle|sleepy)\b/, ["calm and peaceful", "laid-back and carefree", "gentle and low-key"]],
+  [/\b(aggressive|angry|harsh|abrasive|intense)\b/, ["angry and aggressive", "raw shouted vocals"]],
+  [/\b(loud|heavy|noisy)\b/, ["punchy and loud", "fuzzy distorted guitars", "metal"]],
+  [/\b(scream|screaming|screamo|yelling|shouting)\b/, ["raw shouted vocals"]],
+  [/\b(electronic|edm|techno|house|synthy|synths?|electro)\b/, ["electronic dance music", "house", "techno", "synth-pop", "warm analog synths"]],
+  [/\b(auto.?tune|autotuned)\b/, ["auto-tuned vocals"]],
+  [/\b(rock|guitar.?heavy)\b/, ["indie rock", "alternative rock", "classic rock"]],
+  [/\b(guitars?)\b/, ["fuzzy distorted guitars", "clean jangly guitars", "twinkly guitar arpeggios", "acoustic guitar"]],
+  [/\bacoustic\b/, ["acoustic guitar", "folk", "singer-songwriter"]],
+  [/\b(country|twangy|twang)\b/, ["country", "banjo"]],
+  [/\b(r&b|rnb|r and b)\b/, ["alternative R&B", "soulful R&B singing", "neo-soul"]],
+  [/\b(pop|poppy)\b/, ["pop", "synth-pop", "polished and glossy"]],
+  [/\b(emo)\b/, ["emo", "midwest emo"]],
+  [/\b(lo.?fi|lofi)\b/, ["warm and lo-fi like old tape", "lo-fi hip hop"]],
+  [/\b(old|dated|oldies)\b/, ["classic rock", "classic soul", "dusty with vinyl crackle"]],
+  [/\b(polished|overproduced|glossy|radio)\b/, ["polished and glossy"]],
+  [/\b(female|girl|women)\b.*\bvocals?\b|\bfemale singers?\b/, ["soft female vocals", "powerful female vocals"]],
+  [/\b(male|guy|men)\b.*\bvocals?\b|\bmale singers?\b/, ["soft male vocals", "a deep male voice"]],
+  [/\b(instrumental|no vocals|no singing)\b/, ["no vocals at all"]],
+  [/\b(808s?|bass.?heavy|bassy)\b/, ["deep 808 bass", "a heavy bass riff"]],
+  [/\b(drum machine|beats)\b/, ["a drum machine", "electronic dance music"]],
+];
+function traitsForWords(clause) {
+  const want = new Set();
+  for (const [re, ws] of FEEL_WORDS) if (re.test(clause)) ws.forEach((w) => want.add(w));
+  // Any trait named outright ("jazz", "piano", "shoegaze", "reggae").
+  for (const t of ALL_TRAITS) {
+    const words = t.w.toLowerCase().split(/[^a-z&-]+/).filter((x) => x.length > 3 && !/^(with|like|and|vocals|music|sound|songs?)$/.test(x));
+    if (words.length && words.every((x) => new RegExp(`\\b${x.replace(/[-&]/g, "\\$&")}\\b`).test(clause))) want.add(t.w);
+  }
+  return [...want].map((w) => ALL_TRAITS.findIndex((t) => t.w === w)).filter((i) => i >= 0);
+}
+// Turn plain-language notes ("too slow", "too much rap", "too mainstream", "no Garbage") into changes.
+const NEG = /\b(too|no|not|less|fewer|don'?t|didn'?t|hate|hated|without|stop|annoying|boring|overplayed|cheesy)\b/;
+const POS = /\b(not enough|needs? more|need more|wanted more|want more|more|lacked|lacking|missing|wish|should have|needed)\b/;
+async function readFeedback(text, shown) {
+  const out = { adj: [], fanMax: undefined, ban: new Set(), notes: [], unused: [] };
+  const clauses = String(text || "").toLowerCase().split(/[.,;!?\n]+|\band\b|\bbut\b|\balso\b/).map((c) => c.trim()).filter((c) => c.length > 1);
+  if (!clauses.length) return out;
+  const fanVals = shown.map((x) => fans[x.key]).filter((n) => n >= 0).sort((a, b) => a - b);
+  const median = fanVals.length ? fanVals[Math.floor(fanVals.length / 2)] : null;
+  const vecs = await getTraitVecs();
+  for (const c of clauses) {
+    // Size of the artists.
+    if (/(too|very|so) (mainstream|popular|famous|well.known|basic|big|commercial)|more (underground|obscure|niche|unknown)|less (popular|mainstream|famous)|smaller artists|heard (of )?(all|them|these) (before|already)/.test(c)) {
+      const base = Number.isFinite(underMax) ? underMax : (median || 2e5);
+      out.fanMax = Math.max(1000, nice(Math.min(base, median || base) / 3));
+      out.notes.push(`smaller artists (under ${out.fanMax.toLocaleString()} fans)`);
+      continue;
+    }
+    if (/(too|very|so) (underground|obscure|niche|unknown|small)|more (popular|mainstream|well.known|famous)|bigger artists/.test(c)) {
+      out.fanMax = Number.isFinite(underMax) ? underMax * 10 : Infinity;
+      if (out.fanMax > 1e7) out.fanMax = Infinity;
+      out.notes.push(Number.isFinite(out.fanMax) ? `bigger artists (up to ${out.fanMax.toLocaleString()} fans)` : "artists of any size");
+      continue;
+    }
+    // Artists named in the note.
+    const named = [...new Map(shown.map((x) => [x.key, x])).values()].filter((x) => x.key.length > 2 && norm(c).includes(x.key));
+    if (named.length) { named.forEach((x) => { out.ban.add(x.key); out.notes.push(`no more ${x.name}`); }); continue; }
+    // Sound traits: match the note's words to the traits Crate can hear (plain words first; they're reliable).
+    const want = POS.test(c) && !/\btoo\b/.test(c);
+    const sign = want ? 1 : -1; // it answers "what was wrong", so a bare phrase means less of it
+    let idx = traitsForWords(c);
+    if (!idx.length) {
+      // Unusual wording: fall back to the listening AI, but only when it's very sure.
+      const phrase = c.replace(/\b(too|much|many|not enough|enough|needs?|wanted|want|more|less|fewer|no|not|don'?t|didn'?t|the|songs?|a lot of|lots? of|very|so|really|kind of|kinda|i|it|was|were|is|are)\b/g, " ").replace(/\s+/g, " ").trim();
+      if (phrase.length > 2) {
+        try {
+          const emb = await ask("text", { text: phrase });
+          const sims = vecs.map((v) => dot(v, emb));
+          const mean = sims.reduce((a, b) => a + b, 0) / sims.length;
+          const sd = Math.sqrt(sims.reduce((a, b) => a + (b - mean) ** 2, 0) / sims.length) || 1;
+          const best = sims.map((x, i) => ({ i, z: (x - mean) / sd })).sort((a, b) => b.z - a.z)[0];
+          if (best.z > 3) idx = [best.i];
+        } catch (e) { if (isCancel(e)) throw e; }
+      }
+    }
+    if (!idx.length) { out.unused.push(c); continue; }
+    const picked = new Set();
+    for (const i of idx) {
+      const t = ALL_TRAITS[i];
+      out.adj.push({ i, z: 2.5 * sign });
+      picked.add(t.w);
+      // "Too slow" also means "faster": nudge toward the opposite trait when there is one.
+      if (sign < 0) for (const [a, b] of OPPOSITES) { const other = a === t.w ? b : b === t.w ? a : null; const j = other ? ALL_TRAITS.findIndex((x) => x.w === other) : -1; if (j >= 0 && !idx.includes(j)) out.adj.push({ i: j, z: 1.5 }); }
+    }
+    out.notes.push(`${sign < 0 ? "less" : "more"} ${[...picked][0]}`);
+  }
+  return out;
+}
+function applyAdj(weights, adj) {
+  const w = weights.map((x) => ({ ...x }));
+  for (const a of adj) { const e = w.find((x) => x.i === a.i); if (e) e.z = a.z; else w.push({ ...a }); }
+  return w;
+}
+
+let fbBusy = false;
+async function runFeedback(kind, mode) {
+  const st = kind === "search" ? lastSearch?.state : plState;
+  if (!st || !st.groups || fbBusy || finding || plBusy) return;
+  const f = FB[kind];
+  const job = { cancelled: false };
+  if (kind === "search") { findJob = job; finding = true; $("cancelFind").classList.remove("hidden"); }
+  else { plJob = job; plBusy = true; $("plCancel").classList.remove("hidden"); }
+  fbBusy = true; statusTarget = f.status;
+  $(f.box).querySelectorAll("button").forEach((b) => (b.disabled = true));
+  const say = (m, err) => { const el = $(f.status); el.textContent = m; el.classList.toggle("err", !!err); };
+  try {
+    await warmUp();
+    const shown = shownSongsFor(kind);
+    const checked = new Set([...$(f.box).querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value));
+    const liked = shown.filter((x) => checked.has(x.s.id));
+    const disliked = liked.length ? shown.filter((x) => !checked.has(x.s.id)) : [];
+    say("Reading your notes…");
+    const fb = await readFeedback($(f.text).value, shown);
+    check(job);
+    // Artist size from the notes: move the underground setting so it's visible and sticks.
+    if (fb.fanMax !== undefined) {
+      underMax = fb.fanMax;
+      try { localStorage.setItem("crate.underMax", Number.isFinite(underMax) ? String(underMax) : "any"); } catch {}
+      for (const id of ["under", "under2"]) if ($(id)) { $(id).value = String(fansToSlider(underMax)); $(id).dispatchEvent(new Event("input")); }
+      underMax = fb.fanMax;
+    }
+    const lvl = levelNow();
+    st.lvl = lvl;
+    // Never repeat what was just shown, or an artist the notes ruled out.
+    st.skip = st.skip || new Set();
+    shown.forEach((x) => st.skip.add(x.key));
+    fb.ban.forEach((k) => st.skip.add(k));
+    const vecs = await getTraitVecs();
+    traitStatsCache = null;
+    const base = st.desc || { vecs, weights: [], tags: [], year: null };
+    const desc = { ...base, vecs, stats: traitStats(vecs), weights: applyAdj(base.weights || [], fb.adj), avoid: disliked.map((x) => x.s.emb) };
+    st.desc = desc;
+    // Where to aim.
+    const likedEmb = liked.map((x) => x.s.emb);
+    let target = st.target;
+    const mix = (a, b, wa) => { const v = a.map((x, i) => wa * x + (1 - wa) * b[i]); const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
+    let dirArtists = [];
+    if (mode === "more") {
+      // Keep going the way this list was heading: toward what you ticked, or the list's best matches.
+      const lead = liked.length ? liked : shown.slice(0, Math.min(6, shown.length));
+      target = mix(st.target, average(lead.map((x) => x.s.emb)), 0.4);
+      st.target = target;
+      dirArtists = [...new Map(lead.map((x) => [x.key, x.name])).values()].slice(0, 4);
+    } else if (likedEmb.length) {
+      target = mix(st.target, average(likedEmb), 0.65);
+      dirArtists = [...new Map(liked.map((x) => [x.key, x.name])).values()].slice(0, 3);
+    }
+    if (dirArtists.length) { await discoverFrom(dirArtists, job, lvl, 6, 1); check(job); traitStatsCache = null; desc.stats = traitStats(vecs); }
+    const n = kind === "search" ? ARTISTS : PL_SHOW;
+    const targets = kind === "playlist" ? [...st.targets, ...likedEmb] : likedEmb.length ? [target, ...likedEmb] : null;
+    const r = await pickArtists(target, st.exclude, st.seedKeys, lvl, desc, st.skip, n, targets);
+    check(job);
+    if (!r.groups.length) throw new Error("Crate has run out of new artists for this. Try a new search, or loosen the underground setting.");
+    st.groups = r.groups; st.scorer = r.scorer;
+    noteShown(r.groups);
+    if (kind === "search") renderResults(st); else { st.same = []; renderPlaylistResults(st); }
+    $(f.text).value = "";
+    renderFeedback(kind);
+    job.shown = true;
+    await deepen(st, job, kind === "search" ? SONGS_TO_HEAR : 4);
+    if (kind === "playlist") renderPlaylistResults(st);
+    renderFeedback(kind);
+    const what = [
+      ...fb.notes,
+      liked.length ? `closer to the ${liked.length} song${liked.length === 1 ? "" : "s"} you liked` : "",
+      disliked.length && liked.length ? "away from the ones you didn't tick" : "",
+    ].filter(Boolean);
+    say(`${mode === "more" ? "More in the same direction" : "A new list"}: ${r.groups.length} artists you haven't been shown yet${what.length ? `, steered toward ${listWords(what)}` : ""}.${fb.unused.length ? ` Crate couldn't turn "${fb.unused.join('", "')}" into a sound to change. Try words like slower, less rap, more guitar, or too mainstream.` : ""}`);
+  } catch (e) {
+    if (isCancel(e) || job.cancelled) say(job.shown ? "Stopped. Showing what Crate found so far." : "Cancelled.");
+    else say(e.message, true);
+  } finally {
+    fbBusy = false; statusTarget = "findStatus";
+    if (kind === "search") { if (findJob === job) { finding = false; $("cancelFind").classList.add("hidden"); } }
+    else if (plJob === job) { plBusy = false; $("plCancel").classList.add("hidden"); }
+    $(f.box).querySelectorAll("button").forEach((b) => (b.disabled = false));
+  }
+}
+document.querySelectorAll("[data-fbgo]").forEach((b) => b.addEventListener("click", () => runFeedback(b.dataset.kind, b.dataset.fbgo)));
 
 
 /* ---------- start ---------- */

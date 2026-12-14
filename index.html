@@ -86,6 +86,16 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .plrow .a{color:var(--mute);font-size:14px}
 .plrow .why{font-size:14px;color:var(--ok);margin-top:2px}
 @media (max-width:560px){#plSummary dl{grid-template-columns:1fr}}
+.fb{margin-top:20px;border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--panel)}
+.fb h3{margin:0 0 10px;font-size:18px}
+.fbsub{margin:12px 0 6px;font-weight:600;font-size:15px}
+.fbchecks{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 8px}
+.fbrow{display:flex;gap:10px;align-items:center;min-height:36px;font-size:15px;font-weight:400;margin:0;cursor:pointer}
+.fbrow input{width:20px;height:20px;flex:none;accent-color:var(--acc)}
+.linkish{background:none;border:0;color:var(--acc);text-decoration:underline;padding:6px 0;min-height:36px;font-size:14px}
+.fb .fbback{display:none}
+.fb.skipped .fbq{display:none}
+.fb.skipped .fbback{display:inline-block}
 #picked .clearpicks{border:1px solid var(--line);border-radius:999px;color:var(--mute);min-height:32px;padding:0 12px}
 #suggest{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;max-height:360px;overflow:auto}
 #suggest li{padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--line)}
@@ -205,6 +215,22 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   <p id="explainSummary" class="hidden"></p>
   <p id="explainStatus" class="hint" role="status"></p>
   <ol id="resultList"></ol>
+  <div id="fbS" class="fb hidden">
+    <h3>Want a different list, or more like this?</h3>
+    <div class="fbq">
+      <label for="fbTextS">What was off about these songs? <span class="hint">Optional. Telling Crate makes your next list better.</span></label>
+      <textarea id="fbTextS" rows="2" placeholder="e.g. too slow, too much rap, too mainstream, no Garbage"></textarea>
+      <p class="fbsub">Songs you liked <span class="hint">optional; tick any</span></p>
+      <div id="fbChecksS" class="fbchecks"></div>
+      <button type="button" class="linkish" data-fbskip="search">Skip these questions</button>
+    </div>
+    <button type="button" class="linkish fbback" data-fbshow="search">Answer the questions after all</button>
+    <div class="findrow">
+      <button class="main" data-fbgo="new" data-kind="search">Generate a new list</button>
+      <button data-fbgo="more" data-kind="search">More in this direction</button>
+    </div>
+    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> changes course using your notes and the songs you ticked. <b>More in this direction</b> keeps going the way this list was heading (toward the songs you ticked, if any).</p>
+  </div>
 </section>
 
 <style>
@@ -281,6 +307,22 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <p class="hint" style="margin:0 0 10px">Songs your playlist doesn't have yet, kept only if they match its vibe.</p>
     <ol id="plSame" class="pllist"></ol>
   </div>
+  <div id="fbP" class="fb hidden">
+    <h3>Want a different list, or more like this?</h3>
+    <div class="fbq">
+      <label for="fbTextP">What was off about these songs? <span class="hint">Optional. Telling Crate makes your next list better.</span></label>
+      <textarea id="fbTextP" rows="2" placeholder="e.g. too slow, too much rap, too mainstream, no Garbage"></textarea>
+      <p class="fbsub">Songs you liked <span class="hint">optional; tick any</span></p>
+      <div id="fbChecksP" class="fbchecks"></div>
+      <button type="button" class="linkish" data-fbskip="playlist">Skip these questions</button>
+    </div>
+    <button type="button" class="linkish fbback" data-fbshow="playlist">Answer the questions after all</button>
+    <div class="findrow">
+      <button class="main" data-fbgo="new" data-kind="playlist">Generate a new list</button>
+      <button data-fbgo="more" data-kind="playlist">More in this direction</button>
+    </div>
+    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> changes course using your notes and the songs you ticked. <b>More in this direction</b> keeps going the way this list was heading (toward the songs you ticked, if any).</p>
+  </div>
 </section>
 
 <section class="box" id="library">
@@ -311,6 +353,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=34"></script>
+<script type="module" src="app.js?v=36"></script>
 </body>
 </html>
