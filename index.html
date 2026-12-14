@@ -77,7 +77,8 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .howto{margin-top:10px;font-size:14px;line-height:1.5}
 .howto summary{cursor:pointer;color:var(--acc);min-height:32px}
 .howto a{color:var(--acc)}
-#plList{list-style:none;margin:0;padding:0}
+#plList,#plSame{list-style:none;margin:0;padding:0}
+.plsub{font-size:20px;margin:22px 0 4px}
 .plrow{display:flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:10px}
 .plrow .art.sm{width:56px;height:56px;border-radius:8px;flex:none;object-fit:cover;display:flex;align-items:center;justify-content:center;background:var(--line)}
 .plrow .stxt{flex:1;min-width:0}
@@ -265,6 +266,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     </div>
   </div>
   <ol id="plList"></ol>
+  <div id="plSameBox" class="hidden">
+    <h3 class="plsub">More from artists already on your playlist</h3>
+    <p class="hint" style="margin:0 0 10px">Songs your playlist doesn't have yet, kept only if they match its vibe.</p>
+    <ol id="plSame" class="pllist"></ol>
+  </div>
 </section>
 
 <section class="box" id="library">
@@ -295,6 +301,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=28"></script>
+<script type="module" src="app.js?v=29"></script>
 </body>
 </html>

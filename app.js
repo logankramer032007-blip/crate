@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=28", { type: "module" });
+  worker = new Worker("worker.js?v=29", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1057,7 +1057,7 @@ function makeScorer(target, exclude, desc, targets = null) {
     const mix = desc ? 0.4 * za + 0.3 * zd + 0.2 * zx + 0.1 * zt : (taste ? 0.85 * za + 0.15 * zt : za);
     return { sim, prof, fit: desc ? (zd + zx) / 2 : 0, score: A.m + A.sd * mix };
   };
-  scorer.scale = A.sd;
+  scorer.scale = A.sd; scorer.mean = A.m;
   return scorer;
 }
 function groupFor(key, scorer, exclude) {
@@ -1635,7 +1635,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=28", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=29", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1920,7 +1920,9 @@ async function loadPlaylist(job) {
   }
   updateStat();
   if (ids.length < 3) throw new Error(`Only found ${ids.length} of the songs, which isn't enough to learn the playlist's vibe.`);
-  playlist = { name, ids, missed, total, source, key: plInputKey() };
+  const allKeys = direct ? direct.map((t) => songKey(fromDeezer(t))) : items.filter((it) => it.title).map((it) => songKey({ title: it.title, artist: it.artist || "" }));
+  const allQs = direct ? [] : items.filter((it) => it.q).map((it) => norm(it.q));
+  playlist = { name, ids, missed, total, source, key: plInputKey(), allKeys, allQs };
   savePlaylist();
   return playlist;
 }
@@ -1983,36 +1985,91 @@ function playlistSongs(state) {
   for (const g of state.groups) { if (out.length >= PL_SHOW) break; if (g.songs[1]) out.push({ ...g.songs[1], g }); }
   return out.slice(0, PL_SHOW).sort((a, b) => b.score - a.score);
 }
+function plRow(x, i, state, onPlaylist) {
+  const li = document.createElement("li"); li.className = "plrow";
+  const num = document.createElement("span"); num.className = "snum"; num.textContent = i + 1;
+  const art = document.createElement(x.s.artwork ? "img" : "div"); art.className = "art sm";
+  if (x.s.artwork) { art.src = x.s.artwork; art.alt = ""; art.loading = "lazy"; } else art.textContent = "♪";
+  const txt = document.createElement("div"); txt.className = "stxt";
+  const t = document.createElement("div"); t.className = "t"; t.textContent = x.s.title;
+  const a = document.createElement("div"); a.className = "a";
+  const key = primaryArtist(x.s.artist);
+  const size = fans[key] >= 0 ? ` · ${fanText(fans[key])}` : "";
+  a.textContent = `${x.s.artist}${onPlaylist ? " · already on your playlist" : x.g?.isNew ? " · new to you" : ""}${size}`;
+  // Which playlist songs it sits closest to (for the same artist, prefer songs by someone else so it says something new).
+  const near = state.targets.map((e, k) => ({ k, d: dot(e, x.s.emb) })).sort((p, q) => q.d - p.d).map((n) => songs.get(state.ids[n.k])).filter(Boolean);
+  const near2 = (onPlaylist ? near.filter((s) => primaryArtist(s.artist) !== key) : near).slice(0, 2);
+  const why = document.createElement("div"); why.className = "why";
+  if (onPlaylist) why.textContent = `Fits next to ${listWords(near2.map((s) => `"${s.title}" by ${s.artist.split(/,|&| feat/i)[0].trim()}`))}.`;
+  else {
+    const theirs = new Set((mbCache[x.g.key]?.tags || []).map(([tg]) => tg));
+    const shared = nameTags((state.desc?.tags || []).filter(([tg]) => theirs.has(tg)), 2);
+    why.textContent = `Fits next to ${listWords(near2.map((s) => `"${s.title}"`))}${shared.length ? ` · also tagged ${listWords(shared)}` : ""}${x.g.genre != null && x.g.genre < 0.1 && !shared.length ? " · different style, similar sound" : ""}.`;
+  }
+  txt.append(t, a, why, linkRow(searchLinks(x.s), "links small"));
+  li.append(num, art, txt);
+  if (x.s.previewUrl) {
+    const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${x.s.title}`);
+    b.addEventListener("click", () => togglePlay(x.s, b));
+    li.append(b);
+  }
+  return li;
+}
 function renderPlaylistResults(state) {
   const ol = $("plList"); ol.textContent = "";
   const sec = $("plResults"); sec.dataset.filled = "1"; sec.classList.remove("hidden");
   const items = playlistSongs(state);
   state.shownSongs = items;
-  items.forEach((x, i) => {
-    const li = document.createElement("li"); li.className = "plrow";
-    const num = document.createElement("span"); num.className = "snum"; num.textContent = i + 1;
-    const art = document.createElement(x.s.artwork ? "img" : "div"); art.className = "art sm";
-    if (x.s.artwork) { art.src = x.s.artwork; art.alt = ""; art.loading = "lazy"; } else art.textContent = "♪";
-    const txt = document.createElement("div"); txt.className = "stxt";
-    const t = document.createElement("div"); t.className = "t"; t.textContent = x.s.title;
-    const a = document.createElement("div"); a.className = "a";
-    const size = fans[x.g.key] >= 0 ? ` · ${fanText(fans[x.g.key])}` : "";
-    a.textContent = `${x.s.artist}${x.g.isNew ? " · new to you" : ""}${size}`;
-    // Which playlist songs it sits closest to.
-    const near = state.targets.map((e, k) => ({ k, d: dot(e, x.s.emb) })).sort((p, q) => q.d - p.d).slice(0, 2).map((n) => songs.get(state.ids[n.k])).filter(Boolean);
-    const why = document.createElement("div"); why.className = "why";
-    const theirs = new Set((mbCache[x.g.key]?.tags || []).map(([tg]) => tg));
-    const shared = nameTags((state.desc?.tags || []).filter(([tg]) => theirs.has(tg)), 2);
-    why.textContent = `Fits next to ${listWords(near.map((s) => `"${s.title}"`))}${shared.length ? ` · also tagged ${listWords(shared)}` : ""}${x.g.genre != null && x.g.genre < 0.1 && !shared.length ? " · different style, similar sound" : ""}.`;
-    txt.append(t, a, why, linkRow(searchLinks(x.s), "links small"));
-    li.append(num, art, txt);
-    if (x.s.previewUrl) {
-      const b = document.createElement("button"); b.className = "play"; b.textContent = "▶"; b.setAttribute("aria-label", `Play preview of ${x.s.title}`);
-      b.addEventListener("click", () => togglePlay(x.s, b));
-      li.append(b);
+  items.forEach((x, i) => ol.append(plRow(x, i, state, false)));
+  const same = state.same || [];
+  $("plSameBox").classList.toggle("hidden", !same.length);
+  const ol2 = $("plSame"); ol2.textContent = "";
+  same.forEach((x, i) => ol2.append(plRow(x, i, state, true)));
+}
+// Songs by artists already on the playlist that it doesn't have yet, kept only if they fit its vibe.
+async function sameArtistPicks(state, job) {
+  const pl = playlist || {};
+  const inPl = new Set([...(pl.allKeys || []), ...state.d.list.map((s) => songKey(s))]);
+  const inPlQ = new Set(pl.allQs || []);
+  const onPlaylist = (s) => inPl.has(songKey(s)) || inPlQ.has(norm(`${s.title} - ${s.artist}`)) || inPlQ.has(norm(`${s.artist} - ${s.title}`)) || inPlQ.has(norm(s.title));
+  const artists = state.d.topArtists.slice(0, 6).map(([a]) => a);
+  const keys = new Set(state.d.list.map((s) => primaryArtist(s.artist)));
+  let k = 0;
+  for (const name of artists) {
+    check(job);
+    k++;
+    status(`Listening to more by artists on your playlist: ${name} (${k} of ${artists.length})…`);
+    let list = [];
+    try { list = await findArtistSongs(name, 6); } catch {}
+    for (const r of list) {
+      check(job);
+      if (songs.has(r.id) || onPlaylist(r) || [...songs.values()].some((s) => songKey(s) === songKey(r))) continue;
+      try {
+        const res = await fetch(r.previewUrl);
+        if (!res.ok) continue;
+        const emb = await embedAudio(await res.arrayBuffer());
+        check(job);
+        await saveSong({ ...r, discovered: false, emb });
+      } catch (e) { if (isCancel(e)) throw e; }
     }
-    ol.append(li);
-  });
+  }
+  updateStat();
+  const seen = new Set();
+  const pool = [...songs.values()].filter((s) => keys.has(primaryArtist(s.artist)) && !state.exclude.has(s.id) && !onPlaylist(s))
+    .filter((s) => { const kk = songKey(s); if (seen.has(kk)) return false; seen.add(kk); return true; })
+    .map((s) => ({ s, ...state.scorer(s) }))
+    .map((x) => ({ ...x, z: (x.score - state.scorer.mean) / state.scorer.scale }))
+    .filter((x) => x.z > 0.3)
+    .sort((a, b) => b.score - a.score);
+  const per = new Map(), out = [];
+  for (const x of pool) {
+    const a = primaryArtist(x.s.artist);
+    if ((per.get(a) || 0) >= 2) continue;
+    per.set(a, (per.get(a) || 0) + 1);
+    out.push(x);
+    if (out.length >= 8) break;
+  }
+  state.same = out;
 }
 async function findForPlaylist(state, job) {
   const lvl = state.lvl;
@@ -2075,9 +2132,11 @@ async function runPlaylist(more) {
     check(job);
     renderPlaylistResults(plState);
     job.shown = true;
+    if (!more) { await sameArtistPicks(plState, job); renderPlaylistResults(plState); }
     await deepen(plState, job, 4);
     renderPlaylistResults(plState);
-    plStatus(`${plState.shownSongs.length} songs that would fit on "${playlist.name}", from artists who aren't on it yet${plState.lvl.max !== Infinity ? ` (${plState.lvl.label.toLowerCase()})` : ""}.`);
+    const nSame = (plState.same || []).length;
+    plStatus(`${plState.shownSongs.length} songs that would fit on "${playlist.name}" from artists who aren't on it yet${plState.lvl.max !== Infinity ? ` (${plState.lvl.label.toLowerCase()})` : ""}${nSame ? `, plus ${nSame} more from artists already on it` : ""}.`);
   } catch (e) {
     if (isCancel(e) || job.cancelled) plStatus(job.shown ? "Stopped. Showing what Crate found so far." : "Cancelled.");
     else plStatus(e.message, true);
@@ -2089,7 +2148,7 @@ $("plFind").addEventListener("click", () => runPlaylist(false));
 $("plMore").addEventListener("click", () => { if (plState?.groups) runPlaylist(true); });
 $("plCancel").addEventListener("click", () => { if (!plBusy || !plJob) return; plJob.cancelled = true; resetAudioWorker(); plStatus("Cancelling…"); });
 $("plCopy").addEventListener("click", async () => {
-  const items = plState?.shownSongs || [];
+  const items = [...(plState?.shownSongs || []), ...(plState?.same || [])];
   const text = items.map((x) => `${x.s.title} - ${x.s.artist}`).join("\n");
   try { await navigator.clipboard.writeText(text); $("plCopy").textContent = "Copied!"; }
   catch { const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); $("plCopy").textContent = "Copied!"; }
