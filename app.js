@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=36", { type: "module" });
+  worker = new Worker("worker.js?v=37", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1639,7 +1639,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=36", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=37", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -2428,8 +2428,15 @@ function applyAdj(weights, adj) {
 let fbBusy = false;
 async function runFeedback(kind, mode) {
   const st = kind === "search" ? lastSearch?.state : plState;
-  if (!st || !st.groups || fbBusy || finding || plBusy) return;
+  if (!st || !st.groups || fbBusy) return;
   const f = FB[kind];
+  // If the list is still listening to extra songs, stop that and go; if it's still searching, wait.
+  const running = finding ? findJob : plBusy ? plJob : null;
+  if (running) {
+    if (!running.shown) { $(f.status).textContent = "Wait for this search to show its results first."; return; }
+    running.cancelled = true; resetAudioWorker();
+    for (let i = 0; i < 50 && (finding || plBusy); i++) await sleep(200);
+  }
   const job = { cancelled: false };
   if (kind === "search") { findJob = job; finding = true; $("cancelFind").classList.remove("hidden"); }
   else { plJob = job; plBusy = true; $("plCancel").classList.remove("hidden"); }
