@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=29", { type: "module" });
+  worker = new Worker("worker.js?v=30", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1635,7 +1635,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=29", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=30", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1995,7 +1995,7 @@ function plRow(x, i, state, onPlaylist) {
   const a = document.createElement("div"); a.className = "a";
   const key = primaryArtist(x.s.artist);
   const size = fans[key] >= 0 ? ` · ${fanText(fans[key])}` : "";
-  a.textContent = `${x.s.artist}${onPlaylist ? " · already on your playlist" : x.g?.isNew ? " · new to you" : ""}${size}`;
+  a.textContent = `${x.s.artist}${onPlaylist ? " · artist on your playlist" : x.g?.isNew ? " · new to you" : ""}${size}`;
   // Which playlist songs it sits closest to (for the same artist, prefer songs by someone else so it says something new).
   const near = state.targets.map((e, k) => ({ k, d: dot(e, x.s.emb) })).sort((p, q) => q.d - p.d).map((n) => songs.get(state.ids[n.k])).filter(Boolean);
   const near2 = (onPlaylist ? near.filter((s) => primaryArtist(s.artist) !== key) : near).slice(0, 2);
