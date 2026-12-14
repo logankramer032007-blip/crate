@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=39", { type: "module" });
+  worker = new Worker("worker.js?v=40", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1639,7 +1639,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=39", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=40", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1784,8 +1784,10 @@ function checkPlaylistLink(raw) {
   if (inner && !/^https?:\/\/(open\.spotify\.com|spotify\.link|spoti\.fi)/i.test(url)) url = inner; // a link wrapped by Google or another site
   if (!inner && /google\.[a-z.]+\/(search|url)|bing\.com\/search|duckduckgo\.com/i.test(url))
     throw new Error("That's a link to a search results page, not to the playlist itself. Click the Spotify result to open the playlist, then copy the address from your browser's address bar (it starts with open.spotify.com/playlist/). Or in Spotify: ⋯ › Share › Copy link to playlist.");
+  if (/music\.apple\.com\/(?:[a-z]{2}\/)?library\//i.test(url))
+    throw new Error("That's a link to the copy of the playlist in your own Apple Music library, which only you can open. To get a link anyone can open: in Apple Music, open the playlist, tap or click ⋯ › Share Playlist › Copy Link, then paste that here. It will look like music.apple.com/us/playlist/…/pl.u-….");
   if (!/spotify|deezer|music\.apple|youtube|youtu\.be|soundcloud/i.test(url))
-    throw new Error("That isn't a playlist link Crate can open. Paste a Spotify playlist link (open.spotify.com/playlist/…) or a Deezer one (deezer.com/playlist/…).");
+    throw new Error("That isn't a playlist link Crate can open. Paste a Spotify (open.spotify.com/playlist/…), Apple Music (music.apple.com/…/playlist/…) or Deezer (deezer.com/playlist/…) playlist link.");
   return url;
 }
 /* reading playlist files */
@@ -1919,7 +1921,10 @@ async function spotifyPlaylist(link) {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "The Spotify helper didn't answer.");
     return j;
-  } catch (e) { throw new Error(`Couldn't open that Spotify link (${e.message}) You can still copy the songs instead: ${SPOTIFY_HOWTO}`); }
+  } catch (e) {
+    if (/music\.apple\.com/i.test(link)) throw new Error(`Couldn't open that Apple Music link: ${e.message}`);
+    throw new Error(`Couldn't open that Spotify link (${e.message}) You can still copy the songs instead: ${SPOTIFY_HOWTO}`);
+  }
 }
 const SPOTIFY_HOWTO = "That's a link to a whole Spotify playlist, which Spotify won't let other websites open. Copy its songs instead: in the Spotify desktop app (the website doesn't allow selecting all), open the playlist, click a song, press Ctrl+A (⌘A on a Mac), then right-click a selected song › Share › Copy Song Links, and paste them into \"Paste songs\" here.";
 const spotifyListOnly = (text) => !spotifyIds(text).length && /open\.spotify\.com\/(?:intl-[a-z]+\/)?(?:user\/[^/\s]+\/)?(playlist|album|artist|collection)|spotify:(playlist|album|user)|(?:spotify\.link|spoti\.fi)\/\w+/i.test(text);
@@ -1989,11 +1994,16 @@ async function loadPlaylist(job) {
       name = sp.name; items = sp.tracks.map((t) => ({ title: t.title, artist: t.artist }));
     }
     else if (/spotify\.com|spotify:/i.test(url)) throw new Error(SPOTIFY_HOWTO);
-    else if (/music\.apple\.com/i.test(url)) throw new Error("Apple Music doesn't let other websites read playlists. In the Music app on a computer, select the playlist and choose File › Library › Export Playlist, then use \"Upload a file\".");
+    else if (/music\.apple\.com\/[^\s]*(playlist|album)\//i.test(url) && SPOTIFY_HELPER) {
+      plStatus("Opening the Apple Music playlist…");
+      const am = await spotifyPlaylist(url);
+      if (!am.tracks.length) throw new Error("That Apple Music playlist looks empty, or it isn't shared publicly. In Apple Music: ⋯ › Share Playlist › Copy Link.");
+      name = am.name; items = am.tracks.map((t) => ({ title: t.title, artist: t.artist }));
+    }
     if (/youtube\.com|youtu\.be|soundcloud\.com/i.test(url)) throw new Error("That service doesn't let other websites read playlists. Convert it to a CSV file with tunemymusic.com, then use \"Upload a file\".");
     if (/deezer\.page\.link|link\.deezer\.com/i.test(url)) throw new Error("That's a Deezer share link. Open it, then copy the full address from your browser (deezer.com/…/playlist/…) and paste that.");
     if (!items.length && !/deezer\.com/i.test(url))
-      throw new Error("That isn't a playlist link Crate can open. Paste a Spotify playlist link (open.spotify.com/playlist/…) or a Deezer one (deezer.com/playlist/…).");
+      throw new Error("That isn't a playlist link Crate can open. Paste a Spotify (open.spotify.com/playlist/…), Apple Music (music.apple.com/…/playlist/…) or Deezer (deezer.com/playlist/…) playlist link.");
     if (!items.length) {
       plStatus("Opening the Deezer playlist…");
       const d = await deezerPlaylist(url);
