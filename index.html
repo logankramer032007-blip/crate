@@ -224,9 +224,9 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <button role="tab" aria-selected="false" data-pltab="paste">Paste songs</button>
   </div>
   <div data-plpanel="link">
-    <label for="plLink">Deezer playlist link</label>
-    <input type="url" id="plLink" placeholder="https://www.deezer.com/playlist/1234567890">
-    <p class="hint" style="margin:6px 0 0">Deezer playlist links work here. <b>Spotify:</b> copy the songs instead (see <b>Paste songs</b>). Apple Music and YouTube: use <b>Upload a file</b>.</p>
+    <label for="plLink">Spotify or Deezer playlist link</label>
+    <input type="url" id="plLink" placeholder="https://open.spotify.com/playlist/…">
+    <p class="hint" style="margin:6px 0 0">Paste a public Spotify playlist or album link (Share › Copy link to playlist), or a Deezer playlist link. Apple Music and YouTube: use <b>Upload a file</b>.</p>
   </div>
   <div data-plpanel="file" class="hidden">
     <label for="plFile">Playlist file <span class="hint">CSV, TXT, XML or M3U</span></label>
@@ -242,8 +242,8 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
   <div data-plpanel="paste" class="hidden">
     <label for="plPaste">Songs <span class="hint">one per line, like "Crazy On You - Heart", or Spotify song links</span></label>
-    <details class="howto" open>
-      <summary>From Spotify: copy the whole playlist</summary>
+    <details class="howto">
+      <summary>Backup: copy the songs out of Spotify instead</summary>
       <ol>
         <li>Use the <b>Spotify desktop app</b> on a computer. (Spotify's website and phone app can't select every song.)</li>
         <li>Open the playlist, click any song, then press <b>Ctrl+A</b> (<b>⌘A</b> on a Mac). It selects up to 100 songs; press it again to add 100 more.</li>
@@ -311,6 +311,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music and Deezer. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<script type="module" src="app.js?v=33"></script>
+<script type="module" src="app.js?v=34"></script>
 </body>
 </html>

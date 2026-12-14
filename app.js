@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=33", { type: "module" });
+  worker = new Worker("worker.js?v=34", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1635,7 +1635,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=33", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=34", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1894,6 +1894,17 @@ async function resolveSpotify(id) {
   return fromDeezer(best.t);
 }
 
+// Crate's helper on Cloudflare reads Spotify playlist links (browsers can't). Empty = not set up.
+const SPOTIFY_HELPER = "https://crate-spotify.logankramer032007.workers.dev";
+async function spotifyPlaylist(link) {
+  if (!SPOTIFY_HELPER) return null;
+  try {
+    const r = await fetch(`${SPOTIFY_HELPER}/?url=${encodeURIComponent(link)}`);
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "The Spotify helper didn't answer.");
+    return j;
+  } catch (e) { throw new Error(`Couldn't open that Spotify link (${e.message}) You can still copy the songs instead: ${SPOTIFY_HOWTO}`); }
+}
 const SPOTIFY_HOWTO = "That's a link to a whole Spotify playlist, which Spotify won't let other websites open. Copy its songs instead: in the Spotify desktop app (the website doesn't allow selecting all), open the playlist, click a song, press Ctrl+A (⌘A on a Mac), then right-click a selected song › Share › Copy Song Links, and paste them into \"Paste songs\" here.";
 const spotifyListOnly = (text) => !spotifyIds(text).length && /open\.spotify\.com\/(?:intl-[a-z]+\/)?(playlist|album|artist|collection)|spotify:(playlist|album|user)/i.test(text);
 // Show right away how many Spotify songs a paste contains, so it's obvious whether copying worked.
@@ -1903,7 +1914,7 @@ function pasteInfo() {
   const ids = spotifyIds(text);
   el.classList.remove("err");
   if (ids.length) el.textContent = `Found ${ids.length} Spotify song${ids.length === 1 ? "" : "s"}.${ids.length % 100 === 0 ? " If your playlist is longer, Spotify only selects 100 at a time: press Ctrl+A again in Spotify and copy once more." : ""}`;
-  else if (spotifyListOnly(text)) { el.textContent = SPOTIFY_HOWTO; el.classList.add("err"); }
+  else if (spotifyListOnly(text)) { if (SPOTIFY_HELPER) el.textContent = "Spotify playlist link. Press Find to open it."; else { el.textContent = SPOTIFY_HOWTO; el.classList.add("err"); } }
   else { const n = text.split(/\r?\n/).filter((l) => l.trim()).length; el.textContent = n ? `${n} song${n === 1 ? "" : "s"} to look up.` : ""; }
 }
 /* finding each playlist song and listening to it */
@@ -1949,6 +1960,12 @@ async function loadPlaylist(job) {
     const url = $("plLink").value.trim();
     if (!url) throw new Error("Paste a playlist link first.");
     if (spotifyIds(url).length) { ({ items } = parsePlaylist($("plLink").value)); name = "Spotify songs"; }
+    else if (spotifyListOnly(url) && SPOTIFY_HELPER) {
+      plStatus("Opening the Spotify playlist…");
+      const sp = await spotifyPlaylist(url);
+      if (!sp.tracks.length) throw new Error("That Spotify playlist looks empty, or it's private. Make it public and try again.");
+      name = sp.name; items = sp.tracks.map((t) => ({ title: t.title, artist: t.artist }));
+    }
     else if (/spotify\.com|spotify:/i.test(url)) throw new Error(SPOTIFY_HOWTO);
     else if (/music\.apple\.com/i.test(url)) throw new Error("Apple Music doesn't let other websites read playlists. In the Music app on a computer, select the playlist and choose File › Library › Export Playlist, then use \"Upload a file\".");
     if (/youtube\.com|youtu\.be|soundcloud\.com/i.test(url)) throw new Error("That service doesn't let other websites read playlists. Convert it to a CSV file with tunemymusic.com, then use \"Upload a file\".");
@@ -1969,7 +1986,12 @@ async function loadPlaylist(job) {
   } else {
     const text = $("plPaste").value.trim();
     if (!text) throw new Error("Paste some songs first, one per line.");
-    if (spotifyListOnly(text)) throw new Error(SPOTIFY_HOWTO);
+    if (spotifyListOnly(text)) {
+      if (!SPOTIFY_HELPER) throw new Error(SPOTIFY_HOWTO);
+      $("plLink").value = text.split(/\s+/).find((w) => /spotify/.test(w)) || text;
+      document.querySelector('[data-pltab="link"]').click();
+      return loadPlaylist(job);
+    }
     ({ items } = parsePlaylist(text));
     name = items[0]?.sp ? "Spotify playlist" : "Pasted playlist";
   }
