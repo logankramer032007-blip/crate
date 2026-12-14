@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=26", { type: "module" });
+  worker = new Worker("worker.js?v=27", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1177,7 +1177,7 @@ const fanText = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M fans` : n >= 1e3 ? `
 
 /* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
 const DISCOVER_ARTISTS = 15, SONGS_PER_NEW = 2;
-async function discoverFrom(seedArtists, job, lvl = ANY) {
+async function discoverFrom(seedArtists, job, lvl = ANY, perSeed = DISCOVER_ARTISTS, songsPer = SONGS_PER_NEW) {
   const mine = myArtists();
   for (const artist of seedArtists.slice(0, MAX_PICKS)) {
     // Remember discovery per size band (not per exact number), so small slider nudges don't redo it.
@@ -1214,14 +1214,14 @@ async function discoverFrom(seedArtists, job, lvl = ANY) {
       check(job);
     } catch (e) { if (isCancel(e)) throw e; continue; } // discovery is a bonus; never block the search on it
     const have = new Set([...songs.values()].map((s) => norm(s.artist)));
-    const todo = related.filter((n) => !have.has(norm(n))).slice(0, DISCOVER_ARTISTS);
+    const todo = related.filter((n) => !have.has(norm(n))).slice(0, perSeed);
     let k = 0;
     for (const name of todo) {
       check(job);
       k++;
       status(`Discovering new artists like ${artist}: listening to ${name} (${k} of ${todo.length})…`);
       try {
-        const list = await findArtistSongs(name, SONGS_PER_NEW);
+        const list = await findArtistSongs(name, songsPer);
         for (const r of list) {
           check(job);
           if (songs.has(r.id)) continue;
@@ -1635,7 +1635,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=26", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=27", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1747,7 +1747,7 @@ $("cancelExplain").addEventListener("click", () => {
 }
 
 /* ---------- playlist section: bring in a whole playlist, get songs that would fit on it ---------- */
-const PL_MAX = 80, PL_SHOW = 20;
+const PL_MAX = 50, PL_SHOW = 20;
 let plBusy = false, plJob = null, plTab = "link", plState = null, plLast = null;
 let playlist = null; // { name, ids: [...], missed: [...], source }
 try { playlist = JSON.parse(localStorage.getItem("crate.playlist")) || null; } catch {}
@@ -1857,7 +1857,7 @@ async function deezerPlaylist(url) {
   }
   return { name: info.title || "Deezer playlist", tracks };
 }
-// Big playlists: listen to an even spread of up to 80 songs, which is plenty to learn the vibe.
+// Big playlists: listen to an even spread of up to 50 songs, which is plenty to learn the vibe.
 const spreadPick = (list, max) => list.length <= max ? list : Array.from({ length: max }, (_, i) => list[Math.floor((i * list.length) / max)]);
 
 async function loadPlaylist(job) {
@@ -1940,11 +1940,11 @@ async function describePlaylist(pl, job) {
   const topArtists = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   const tagW = new Map();
   let k = 0;
-  for (const [a, c] of topArtists.slice(0, 8)) {
+  for (const [a, c] of topArtists.slice(0, 6)) {
     check(job);
     k++;
-    plStatus(`Reading the playlist's genres (${k} of ${Math.min(8, topArtists.length)})…`);
-    const info = await mbArtist(a, true);
+    plStatus(`Reading the playlist's genres (${k} of ${Math.min(6, topArtists.length)})…`);
+    const info = await mbArtist(a);
     for (const [t, x] of info.tags) tagW.set(t, (tagW.get(t) || 0) + x * c);
   }
   const mx = Math.max(1, ...tagW.values());
@@ -1964,7 +1964,6 @@ function renderPlaylistSummary(pl, d) {
     ["Style", genres.length ? `${cap(listWords(genres))} (genre tags from MusicBrainz listeners).` : "Genre tags weren't available for these artists."],
     ["Mood", `${cap(listWords(mood.map((x) => x.w)))}, with ${energy[0].w} energy overall.`],
     ["Sound", `${cap(listWords(vox.map((x) => x.w)))} over ${listWords(inst.map((x) => x.w))}. Production leans ${listWords(prod.map((x) => x.w))}.`],
-    ["Feels made for", `${cap(listWords(set.map((x) => x.w)))}.`],
   ];
   const dl = document.createElement("dl");
   for (const [k, v] of lines) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
@@ -2017,8 +2016,8 @@ function renderPlaylistResults(state) {
 }
 async function findForPlaylist(state, job) {
   const lvl = state.lvl;
-  const top = state.d.topArtists.slice(0, 5).map(([a]) => a);
-  await discoverFrom(top, job, lvl);
+  const top = state.d.topArtists.slice(0, 4).map(([a]) => a);
+  await discoverFrom(top, job, lvl, 6, 1);
   check(job);
   await discoverByDescription(state.d.profile, job, lvl, state.d.tags, null);
   check(job);
