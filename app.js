@@ -62,7 +62,7 @@ const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker("worker.js?v=38", { type: "module" });
+  worker = new Worker("worker.js?v=39", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -1639,7 +1639,7 @@ let llmWorker = null, llmNext = 1;
 const llmPending = new Map();
 function askLLM(payload) {
   if (!llmWorker) {
-    llmWorker = new Worker("llm-worker.js?v=38", { type: "module" });
+    llmWorker = new Worker("llm-worker.js?v=39", { type: "module" });
     llmWorker.onmessage = ({ data }) => {
       if (data.type === "progress") return showProgress({ ...data, file: "llm:" + data.file });
       const p = llmPending.get(data.id);
@@ -1776,6 +1776,18 @@ $("plPaste").addEventListener("input", () => pasteInfo());
 $("plLink").addEventListener("input", () => { if (spotifyIds($("plLink").value).length) { $("plPaste").value = $("plLink").value; document.querySelector('[data-pltab="paste"]').click(); pasteInfo(); } });
 const plStatus = (m, err) => { $("plStatus").textContent = m; $("plStatus").classList.toggle("err", !!err); };
 
+// Check a pasted link right away (before any loading) and unwrap Google-style links.
+function checkPlaylistLink(raw) {
+  let url = String(raw || "").trim();
+  if (!url) throw new Error("Paste a playlist link first.");
+  const inner = findSpotifyLink(url);
+  if (inner && !/^https?:\/\/(open\.spotify\.com|spotify\.link|spoti\.fi)/i.test(url)) url = inner; // a link wrapped by Google or another site
+  if (!inner && /google\.[a-z.]+\/(search|url)|bing\.com\/search|duckduckgo\.com/i.test(url))
+    throw new Error("That's a link to a search results page, not to the playlist itself. Click the Spotify result to open the playlist, then copy the address from your browser's address bar (it starts with open.spotify.com/playlist/). Or in Spotify: ⋯ › Share › Copy link to playlist.");
+  if (!/spotify|deezer|music\.apple|youtube|youtu\.be|soundcloud/i.test(url))
+    throw new Error("That isn't a playlist link Crate can open. Paste a Spotify playlist link (open.spotify.com/playlist/…) or a Deezer one (deezer.com/playlist/…).");
+  return url;
+}
 /* reading playlist files */
 function csvRows(text, delim) {
   const rows = []; let row = [], cell = "", q = false;
@@ -1968,12 +1980,7 @@ const spreadPick = (list, max) => list.length <= max ? list : Array.from({ lengt
 async function loadPlaylist(job) {
   let name = "Your playlist", items = [], direct = null, source = plTab;
   if (plTab === "link") {
-    let url = $("plLink").value.trim();
-    if (!url) throw new Error("Paste a playlist link first.");
-    const inner = findSpotifyLink(url);
-    if (inner && !/^https?:\/\/(open\.spotify\.com|spotify\.link|spoti\.fi)/i.test(url)) url = inner; // a link wrapped by Google or another site
-    if (!inner && /google\.[a-z.]+\/(search|url)|bing\.com\/search|duckduckgo\.com/i.test(url))
-      throw new Error("That's a link to a search results page, not to the playlist itself. Click the Spotify result to open the playlist, then copy the address from your browser's address bar (it starts with open.spotify.com/playlist/). Or in Spotify: ⋯ › Share › Copy link to playlist.");
+    const url = checkPlaylistLink($("plLink").value);
     if (spotifyIds(url).length && !spotifyListOnly(url)) { ({ items } = parsePlaylist(url)); name = "Spotify songs"; }
     else if (spotifyListOnly(url) && SPOTIFY_HELPER) {
       plStatus("Opening the Spotify playlist…");
@@ -2243,6 +2250,7 @@ async function runPlaylist(more) {
   plStatus(more ? "Finding 20 different songs…" : "Getting started…");
   $("plCancel").classList.remove("hidden"); $("plFind").disabled = true; $("plMore").disabled = true;
   try {
+    if (!more && plTab === "link" && !(playlist && playlist.key === plInputKey())) checkPlaylistLink($("plLink").value);
     await warmUp();
     if (more) {
       const st = plState;
