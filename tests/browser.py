@@ -274,8 +274,14 @@ with sync_playwright() as pw:
     )
     p.click("[data-view=playlist]")
     p.evaluate("test.offlinePlaylist()")
+    p.wait_for_selector("#freshList")
+    assert not p.locator("#resumeList").is_visible()
+    assert p.inner_text("#freshList") == "Generate recommendations"
+    assert "No recommendations saved" in p.inner_text("#sessionHint")
     p.click("#freshList")
     p.wait_for_function("document.querySelectorAll('#savedLists button').length===1")
+    assert p.locator("#resumeList").is_visible()
+    assert p.inner_text("#freshList") == "Start fresh"
     first = p.locator("#plList .t").all_text_contents()
     assert first == ["Track 3", "Track 4"]
     p.fill("#fbTextP", "more guitar")

@@ -3005,7 +3005,11 @@ async function refreshSessions() {
   const key = playlist ? playlistKey(playlist) : entries[0].key;
   const latest = entries.find(e => e.key === key);
   $("sessionName").textContent = playlist?.name || latest.name;
-  $("resumeList").disabled = !latest;
+  $("resumeList").classList.toggle("hidden", !latest);
+  $("freshList").textContent = latest ? "Start fresh" : "Generate recommendations";
+  $("sessionHint").textContent = latest
+    ? "Start fresh uses the original playlist and keeps your ratings and history."
+    : "No recommendations saved for this playlist in this browser yet. Generate a list to enable Resume session. Your likes and dislikes still count.";
   $("resumeList").onclick = () => latest && restoreList(latest.id);
   $("freshList").disabled = !playlist;
   $("listHistory").classList.toggle("hidden", !entries.length);

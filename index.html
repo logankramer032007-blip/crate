@@ -334,7 +334,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
       <button id="resumeList">Resume session</button>
       <button id="freshList">Start fresh</button>
     </div>
-    <p class="hint">Start fresh uses the original playlist and keeps your ratings and history.</p>
+    <p id="sessionHint" class="hint">Start fresh uses the original playlist and keeps your ratings and history.</p>
     <details id="listHistory">
       <summary>Recommendation history</summary>
       <div id="savedLists"></div>
@@ -485,6 +485,6 @@ body.hasplayer{padding-bottom:150px}
 </div>
 <dialog id="upNext"><form method="dialog"><button aria-label="Close queue">✕</button></form><h2>Play queue</h2><ol></ol></dialog>
 
-<script type="module" src="app.js?v=60"></script>
+<script type="module" src="app.js?v=61"></script>
 </body>
 </html>
