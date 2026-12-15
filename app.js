@@ -1169,20 +1169,28 @@ function saveTaste() {
   tasteAt++;
   try { localStorage.setItem("crate.taste", JSON.stringify(taste)); } catch {}
   renderTaste();
+  refreshHistoryControls();
 }
-const tasteOf = (s) => (taste.likes.includes(s.id) ? "like" : taste.passes.includes(s.id) ? "pass" : null);
+const tasteOf = (s) => (taste.likes.includes(s.id) ? "like" : hiddenTrack(s) ? "pass" : null);
 // Songs liked outside a list's own results (deep cuts, a flowing playlist, new releases) join that list's
 // "songs you liked" checklist, ticked, so the next list steers toward them too.
 const extraLiked = { search: new Map(), playlist: new Map() };
 function tasteMark(s, kind, from = null) {
   taste.likes = taste.likes.filter((id) => id !== s.id);
-  taste.passes = taste.passes.filter((id) => id !== s.id);
+  const key = recording(s);
+  const removed = new Set((taste.hidden || []).filter(t => t.key === key).map(t => t.id));
+  taste.hidden = (taste.hidden || []).filter(t => t.key !== key);
+  taste.passes = taste.passes.filter(id => id !== s.id && !removed.has(id));
+  if (kind === "pass") taste.hidden.push({id:s.id, title:s.title, artist:s.artist, key});
   if (kind === "like") { taste.likes.push(s.id); taste.liked[primaryArtist(s.artist)] = artistHead(s.artist); }
   if (kind === "pass") taste.passes.push(s.id);
+  if (kind !== "like" && !taste.likes.some(id => primaryArtist(songs.get(id)?.artist) === primaryArtist(s.artist))) {
+    delete taste.liked[primaryArtist(s.artist)];
+  }
   taste.likes = taste.likes.slice(-300); taste.passes = taste.passes.slice(-300);
   saveTaste();
   // Keep every copy of this song on the page in step (thumbs and the "songs you liked" checklist).
-  document.querySelectorAll(`.thumbs[data-song="${CSS.escape(s.id)}"]`).forEach(paintThumbs);
+  document.querySelectorAll(".thumbs").forEach(paintThumbs);
   document.querySelectorAll(`.fbchecks input[value="${CSS.escape(s.id)}"]`).forEach((c) => (c.checked = kind === "like"));
   if (kind === "like") {
     const list = typeof from === "string" ? from : from?.closest?.("#plResults") ? "playlist" : "search";
@@ -1260,14 +1268,14 @@ function renderTaste() {
   }
 }
 function paintThumbs(el) {
-  const s = songs.get(el.dataset.song) || { id: el.dataset.song };
+  const s = songs.get(el.dataset.song) || el._song;
   const v = tasteOf(s);
   el.querySelector(".ratingState").textContent = v === "like" ? "Liked" : v === "pass" ? "Disliked" : "";
   el.querySelector("[data-t=like]").setAttribute("aria-pressed", String(v === "like"));
   el.querySelector("[data-t=pass]").setAttribute("aria-pressed", String(v === "pass"));
 }
 function thumbs(song) {
-  const el = document.createElement("div"); el.className = "thumbs"; el.dataset.song = song.id;
+  const el = document.createElement("div"); el.className = "thumbs"; el.dataset.song = song.id; el._song = song;
   for (const [t, icon, label] of [["like", "👍", "I like"], ["pass", "👎", "Not for me:"]]) {
     const b = document.createElement("button"); b.dataset.t = t; b.textContent = icon; b.setAttribute("aria-label", `${label} ${song.title}`);
     b.addEventListener("click", () => tasteMark(song, tasteOf(song) === t ? null : t, el));
@@ -1337,7 +1345,7 @@ function reRank(state, n) {
   const tune = { ...activeTune(), mid: medianBegin(pool) };
   if (state.desc) state.desc.tune = tune; else state.tune = tune;
   const r = (g) => rankOf(g, state.desc, state.scorer.scale, tune);
-  const sorted = [...pool].filter((g) => !taste.banned.includes(g.key)).sort((a, b) => r(b) - r(a));
+  const sorted = [...pool].filter(g => !taste.banned.includes(g.key) && !g.songs.some(x => hiddenTrack(x.s))).sort((a, b) => r(b) - r(a));
   const out = sorted.filter((g) => g.isNew).slice(0, n);
   for (const g of sorted) { if (out.length >= n) break; if (!g.isNew) out.push(g); }
   state.groups = out.sort((a, b) => r(b) - r(a));
@@ -1463,8 +1471,14 @@ function songsByArtist() {
   }
   return byArtist;
 }
-function groupFor(key, scorer, exclude) {
-  const list = (songsByArtist().get(key) || []).filter((s) => !exclude.has(s.id))
+function groupFor(key, scorer, exclude, recent) {
+  const seen = new Set();
+  const list = (songsByArtist().get(key) || []).filter(s => {
+    const id = recording(s);
+    if (exclude.has(s.id) || blocked(s) || recent.tracks.has(id) || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  })
     .map((s) => ({ s, ...scorer(s) })).sort((a, b) => b.score - a.score);
   if (!list.length) return null;
   const names = {};
@@ -1478,14 +1492,15 @@ function groupFor(key, scorer, exclude) {
 async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, skip = new Set(), n = ARTISTS, targets = null, job = null) {
   const mine = myArtists(), scorer = makeScorer(target, exclude, desc, targets);
   const ARTISTS_WANTED = n, CHECK = Math.max(40, n + 20); // most checks are answered from the saved cache
-  const keys = [...songsByArtist().keys()].filter((k) => k && !seedKeys.has(k) && !skip.has(k));
+  const recent = recentExclusions();
+  const keys = [...songsByArtist().keys()].filter(k => k && !seedKeys.has(k) && !skip.has(k) && !recent.artists.has(k));
   // Artists you've already been shown slide down a bit each time, so repeat searches bring new names.
   // Sharing a producer with your songs, or being played by the same listeners, is a strong hint of the
   // same niche: both push an artist up the list. Your tuning sliders and learned taste count too (see rankOf).
   const tune = activeTune();
   if (desc) desc.tune = tune;
   const rank = (g) => rankOf(g, desc, scorer.scale, tune);
-  const groups = keys.filter((k) => !taste.banned.includes(k)).map((k) => groupFor(k, scorer, exclude)).filter(Boolean)
+  const groups = keys.filter((k) => !taste.banned.includes(k)).map((k) => groupFor(k, scorer, exclude, recent)).filter(Boolean)
     .map((g) => ({ ...g, isNew: !mine.has(g.key), producer: desc?.producers?.get(g.key) || null, listeners: desc?.listeners?.get(g.key) || null }));
   if (tune) tune.mid = medianBegin(groups);
   groups.sort((a, b) => rank(b) - rank(a));
@@ -1545,7 +1560,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   for (const g of groups) { if (out.length >= ARTISTS_WANTED) break; if (!g.isNew) out.push(g); }
   // The wider pool (already checked and size-filtered) lets the tuning sliders re-rank instantly.
   const pool = [...fresh.slice(0, 80), ...groups.filter((g) => !g.isNew).slice(0, 10)];
-  return { groups: out.sort((a, b) => rank(b) - rank(a)), scorer, shortBy, pool };
+  return { groups: out.sort((a, b) => rank(b) - rank(a)), scorer, shortBy, pool, recent };
 }
 // Listen to more songs by each chosen artist, re-ranking their lists as new songs come in.
 async function deepen(state, job, hear = SONGS_TO_HEAR) {
@@ -1558,7 +1573,7 @@ async function deepen(state, job, hear = SONGS_TO_HEAR) {
     let list = [];
     try { list = await findArtistSongs(g.name, hear); } catch {}
     await listenToAll(list, job, { discovered: g.isNew }, (r) => primaryArtist(r.artist) !== g.key);
-    const fresh = groupFor(g.key, scorer, exclude);
+    const fresh = groupFor(g.key, scorer, exclude, state.recent);
     if (fresh) Object.assign(g, { songs: fresh.songs, heard: fresh.heard, score: fresh.score, fit: fresh.fit });
     (state.render || renderResults)(state);
     updateStat();
@@ -1599,7 +1614,9 @@ async function discoverFrom(seedArtists, job, lvl = ANY, perSeed = DISCOVER_ARTI
     const key = "crate.disc." + norm(artist) + (lvl.max === Infinity ? "" : ".b" + Math.round(Math.log10(lvl.max) * 4));
     let done = false;
     try { done = !!localStorage.getItem(key); } catch {}
-    if (done) continue;
+    if (done && !recentLists.length && !taste.banned.length && !taste.passes.length) continue;
+    // Existing seeds can surface further related artists on subsequent searches.
+    const limit = done ? Math.min(3, perSeed) : perSeed;
     check(job);
     let related = [];
     try {
@@ -1622,7 +1639,7 @@ async function discoverFrom(seedArtists, job, lvl = ANY, perSeed = DISCOVER_ARTI
       check(job);
     } catch (e) { if (isCancel(e)) throw e; continue; } // discovery is a bonus; never block the search on it
     const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
-    const todo = related.filter((n) => !have.has(primaryArtist(n))).slice(0, perSeed);
+    const todo = related.filter(n => !have.has(primaryArtist(n)) && !taste.banned.includes(primaryArtist(n))).slice(0, limit);
     let k = 0;
     for (const name of todo) {
       check(job);
@@ -1872,10 +1889,123 @@ async function snowball(groups, job, lvl) {
 // Method 5: remember who you've been shown, so repeat searches surface new artists.
 let shownBefore = {};
 try { shownBefore = JSON.parse(localStorage.getItem("crate.shown")) || {}; } catch {}
-function noteShown(groups) {
-  for (const g of groups) shownBefore[g.key] = (shownBefore[g.key] || 0) + 1;
-  try { localStorage.setItem("crate.shown", JSON.stringify(shownBefore)); } catch {}
+// One entry per generated list. Enrichment and slider redraws belong to that same list.
+const ARTIST_WINDOW = 5, SONG_WINDOW = 20;
+const HISTORY_KEY = "crate.recentLists";
+let recentLists = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(HISTORY_KEY));
+  if (Array.isArray(saved)) recentLists = saved.filter(x => Array.isArray(x?.tracks)).slice(-SONG_WINDOW);
+} catch {}
+function recording(s) {
+  const title = s.title.replace(/\s+[-–—]\s+(?:(?:19|20)\d\d\s+)?remaster(?:ed)?.*$/i, "");
+  const key = songKey({title, artist:s.artist});
+  return key.startsWith("|") ? title.trim().toLowerCase() + key : key;
 }
+function hiddenTrack(s) {
+  if (taste.passes.includes(s.id)) return true;
+  if (!taste.hidden?.length) return false;
+  const key = recording(s);
+  return taste.hidden.some(t => t.key === key);
+}
+function blocked(s) {
+  return taste.banned.includes(primaryArtist(s.artist)) || hiddenTrack(s);
+}
+function recentExclusions() {
+  const artists = new Set(), tracks = new Set();
+  recentLists.forEach((list, i) => {
+    for (const t of list.tracks) {
+      tracks.add(t.key);
+      if (i >= recentLists.length - ARTIST_WINDOW) artists.add(t.artistKey);
+    }
+  });
+  return {artists, tracks};
+}
+function persistHistory() {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(recentLists));
+    localStorage.setItem("crate.shown", JSON.stringify(shownBefore));
+  } catch {
+    $("historyStatus").textContent = "Browser storage is full. New history may only last this visit.";
+  }
+}
+function rememberList(state, kind, tracks) {
+  if (!tracks.length) return;
+  if (!state.batch) {
+    state.batch = {kind, tracks: []};
+    recentLists.push(state.batch);
+    recentLists = recentLists.slice(-SONG_WINDOW);
+  }
+  const list = state.batch;
+  if (!recentLists.includes(list)) return;
+  const keys = new Set(list.tracks.map(t => t.key));
+  const artists = new Set(list.tracks.map(t => t.artistKey));
+  const before = keys.size;
+  for (const s of tracks) {
+    const key = recording(s), artistKey = primaryArtist(s.artist);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    list.tracks.push({key, artistKey, artist:s.artist, title:s.title});
+    if (!artists.has(artistKey)) {
+      artists.add(artistKey);
+      shownBefore[artistKey] = (shownBefore[artistKey] || 0) + 1;
+    }
+  }
+  if (keys.size !== before) persistHistory();
+}
+function artistButton(key, name) {
+  const b = document.createElement("button");
+  b.className = "linkish hideArtist";
+  b.dataset.artist = key;
+  b.setAttribute("aria-label", "Hide artist " + name);
+  b.onclick = () => {
+    if (taste.banned.includes(key)) restoreArtist(key);
+    else tasteBan(key);
+  };
+  paintArtistBlock(b);
+  return b;
+}
+function paintArtistBlock(b) {
+  const hidden = taste.banned.includes(b.dataset.artist);
+  b.setAttribute("aria-pressed", String(hidden));
+  b.textContent = hidden ? "Artist hidden · Undo" : "Hide artist";
+}
+function restoreArtist(key) {
+  taste.banned = taste.banned.filter(k => k !== key);
+  saveTaste();
+}
+function refreshHistoryControls() {
+  document.querySelectorAll(".hideArtist").forEach(paintArtistBlock);
+  const list = $("hiddenPicks");
+  list.replaceChildren();
+  function add(label, restore) {
+    const li = document.createElement("li"), button = document.createElement("button");
+    button.textContent = "Restore";
+    button.setAttribute("aria-label", "Restore " + label);
+    button.onclick = restore;
+    li.append(label, button);
+    list.append(li);
+  }
+  for (const key of taste.banned) add(key, () => restoreArtist(key));
+  for (const t of taste.hidden || []) add(t.title + " — " + t.artist, () => tasteMark(t, null));
+  if (!list.children.length) list.textContent = "No artists or songs hidden.";
+}
+$("exportHistory").onclick = () => {
+  const lists = recentLists.map(list => ({
+    kind:list.kind, tracks:list.tracks.map(({title,artist}) => ({title,artist}))
+  }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify({artistCounts:shownBefore, lists},null,2)], {type:"application/json"}));
+  const a = document.createElement("a");
+  a.href = url; a.download = "crate-recommendations.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+};
+$("clearRecent").onclick = () => {
+  recentLists = [];
+  persistHistory();
+  $("historyStatus").textContent = "Repeat limits cleared. Ratings and hidden artists are unchanged.";
+};
+
 
 /* ---------- searching ---------- */
 let statusTarget = "findStatus"; // the playlist section points this at its own status line while it works
@@ -1994,20 +2124,19 @@ $("find").addEventListener("click", async () => {
       check(job);
       desc = { vecs, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, tune: activeTune() };
     }
-    let { groups, scorer, shortBy, pool } = await pickArtists(target, exclude, seedKeys, lvl, desc, undefined, undefined, null, job);
+    let { groups, scorer, shortBy, pool, recent } = await pickArtists(target, exclude, seedKeys, lvl, desc, undefined, undefined, null, job);
     check(job);
     if (desc && groups.length) {
       // Follow the best new matches outward, then pick again with the bigger pool.
       const added = await snowball(groups, job, lvl);
       check(job);
-      if (added) ({ groups, scorer, shortBy, pool } = await pickArtists(target, exclude, seedKeys, lvl, desc, undefined, undefined, null, job));
+      if (added) ({ groups, scorer, shortBy, pool, recent } = await pickArtists(target, exclude, seedKeys, lvl, desc, undefined, undefined, null, job));
       check(job);
     }
-    noteShown(groups);
-    const state = { groups, scorer, exclude, desc, target, seedKeys, lvl, skip: new Set(), isText: tab === "text", pool };
+    const state = { recent, groups, scorer, exclude, desc, target, seedKeys, lvl, skip: new Set(), isText: tab === "text", pool };
     lastSearch = { target, state, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
     renderResults(state);
-    if (!groups.length) throw new Error("No other artists to compare yet. Open Library and add a few artists, then try again.");
+    if (!groups.length) throw new Error("No fresh matches yet. Add artists in Library or clear recent lists under Recommendation history.");
     job.shown = true;
     await deepen(state, job);
     const nNew = groups.filter((g) => g.isNew).length;
@@ -2036,11 +2165,10 @@ $("moreArtists").addEventListener("click", async () => {
   finding = true; $("cancelFind").classList.remove("hidden"); $("moreArtists").disabled = true;
   startProgress("findStatus", "newlist");
   try {
-    const { groups, pool } = await pickArtists(st.target, st.exclude, st.seedKeys, st.lvl, st.desc, st.skip, ARTISTS, null, job);
-    st.pool = pool;
+    const { groups, pool, recent, scorer } = await pickArtists(st.target, st.exclude, st.seedKeys, st.lvl, st.desc, st.skip, ARTISTS, null, job);
     if (!groups.length) { status("You've seen every artist Crate has found for this vibe. Press Find again to go looking for more.", true); return; }
     st.groups = groups;
-    noteShown(groups);
+    Object.assign(st, {recent, scorer, pool, batch:null});
     renderResults(st);
     if (inView("search")) $("results").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
     job.shown = true;
@@ -2079,6 +2207,7 @@ function artistLinks(name) {
   return { apple: `https://music.apple.com/us/search?term=${q}`, spotify: `https://open.spotify.com/search/${q}`, soundcloud: `https://soundcloud.com/search/people?q=${q}`, youtube: `https://music.youtube.com/search?q=${q}` };
 }
 function renderResults(state) {
+  rememberList(state, "discover", state.groups.flatMap(g => g.songs.map(x => x.s)));
   const ol = $("resultList");
   ol.textContent = "";
   const groups = state.groups;
@@ -2114,7 +2243,7 @@ function renderResults(state) {
     if (!why.textContent) why.classList.add("hidden");
     const sound = document.createElement("p"); sound.className = "why";
     if (state.soundLines[g.key]) sound.textContent = state.soundLines[g.key]; else sound.classList.add("hidden");
-    info.append(n, h, m, why, sound, linkRow(artistLinks(g.name), "links"));
+    info.append(n, h, m, why, sound, linkRow(artistLinks(g.name), "links"), artistButton(g.key, g.name));
     head.append(art, info);
     const list = document.createElement("ol"); list.className = "slist";
     const hi = g.songs[0]?.score ?? 0, lo = g.songs.at(-1)?.score ?? 0;
@@ -2843,7 +2972,7 @@ function plRow(x, i, state, onPlaylist) {
     const shared = nameTags((state.desc?.tags || []).filter(([tg]) => theirs.has(tg)), 2);
     why.textContent = `Fits next to ${listWords(near2.map((s) => `"${s.title}"`))}${x.g.producer ? ` · same producer as your playlist (${x.g.producer})` : ""}${x.g.listeners?.strength >= 0.15 ? ` · played by fans of ${x.g.listeners.seed}` : ""}${shared.length ? ` · also tagged ${listWords(shared)}` : ""}${x.g.genre != null && x.g.genre < 0.1 && !shared.length ? " · different style, similar sound" : ""}.`;
   }
-  txt.append(t, a, why, linkRow(searchLinks(x.s), "links small"));
+  txt.append(t, a, why, linkRow(searchLinks(x.s), "links small"), artistButton(key, artistHead(x.s.artist)));
   li.append(num, art, txt, thumbs(x.s), playButton(x.s));
   return li;
 }
@@ -2854,6 +2983,7 @@ function renderPlaylistResults(state) {
   state.shownSongs = items;
   items.forEach((x, i) => ol.append(plRow(x, i, state, false)));
   const same = state.same || [];
+  rememberList(state, "playlist", [...items, ...same].map(x => x.s));
   $("plSameBox").classList.toggle("hidden", !same.length);
   const ol2 = $("plSame"); ol2.textContent = "";
   same.forEach((x, i) => ol2.append(plRow(x, i, state, true)));
@@ -2878,7 +3008,7 @@ async function sameArtistPicks(state, job) {
   }
   updateStat();
   const seen = new Set();
-  const pool = [...songs.values()].filter((s) => keys.has(primaryArtist(s.artist)) && !state.exclude.has(s.id) && !onPlaylist(s))
+  const pool = [...songs.values()].filter((s) => keys.has(primaryArtist(s.artist)) && !blocked(s) && !state.recent.tracks.has(recording(s)) && !state.exclude.has(s.id) && !onPlaylist(s))
     .filter((s) => { const kk = songKey(s); if (seen.has(kk)) return false; seen.add(kk); return true; })
     .map((s) => ({ s, ...state.scorer(s) }))
     .map((x) => ({ ...x, z: (x.score - state.scorer.mean) / state.scorer.scale }))
@@ -2923,7 +3053,7 @@ async function findForPlaylist(state, job) {
     if (added) r = await pick();
   }
   Object.assign(state, { groups: r.groups, scorer: r.scorer, pool: r.pool });
-  noteShown(r.groups);
+  state.recent = r.recent;
 }
 
 async function runPlaylist(more) {
@@ -2943,7 +3073,7 @@ async function runPlaylist(more) {
       const r = await pickArtists(st.target, st.exclude, st.seedKeys, st.lvl, st.desc, st.skip, PL_SHOW, st.targets, job);
       if (!r.groups.length) throw new Error("You've seen every artist Crate has found for this playlist. Press Find again to go looking for more.");
       Object.assign(st, { groups: r.groups, scorer: r.scorer, pool: r.pool });
-      noteShown(r.groups);
+      Object.assign(st, {recent:r.recent, batch:null, same:[]});
     } else {
       // Reuse a playlist Crate already listened to, but only if it heard all of it (older versions stopped at 50 songs).
       let pl = playlist && playlist.key === plInputKey() && playlist.ids.every((id) => songs.has(id)) && playlist.ids.length + (playlist.missed?.length || 0) >= (playlist.total || 0) ? playlist : null;
@@ -2967,6 +3097,7 @@ async function runPlaylist(more) {
     await deepen(plState, job, 4);
     renderPlaylistResults(plState);
     const nSame = (plState.same || []).length;
+    if (!nSame && !plState.shownSongs.length) throw new Error("No fresh matches. Add artists in Library or clear recent lists under Recommendation history.");
     plStatus(`${plState.shownSongs.length} songs that would fit on "${playlist.name}" from artists who aren't on it yet${plState.lvl.max !== Infinity ? ` (${plState.lvl.label.toLowerCase()})` : ""}${nSame ? `, plus ${nSame} more from artists already on it` : ""}.`);
   } catch (e) {
     if (isCancel(e) || job.cancelled) plStatus(job.shown ? "Stopped. Showing what Crate found so far." : "Cancelled.");
@@ -3225,7 +3356,7 @@ async function runFeedback(kind) {
     check(job);
     if (!r.groups.length) throw new Error("Crate has run out of new artists for this. Try a new search, or loosen the underground setting.");
     st.groups = r.groups; st.scorer = r.scorer; st.pool = r.pool;
-    noteShown(r.groups);
+    Object.assign(st, {recent:r.recent, batch:null});
     if (kind === "search") renderResults(st); else { st.same = []; renderPlaylistResults(st); }
     $(f.text).value = "";
     extraLiked[kind].clear();
@@ -3292,6 +3423,7 @@ async function runDeepCuts() {
     const known = [...mine].filter((k) => !st.seedKeys.has(k) && lib.has(k)).sort((a, b) => best(b) - best(a)).slice(0, 4);
     const big = (st.pool || []).filter((g) => fans[g.key] >= 300000 && !mine.has(g.key)).slice(0, 2).map((g) => g.key);
     const keys = [...new Set([...seeds, ...known, ...big])].slice(0, 7);
+    const recent = recentExclusions();
     const picks = [];
     let i = 0;
     for (const k of keys) {
@@ -3307,9 +3439,9 @@ async function runDeepCuts() {
       const fresh = cat.slice(5).filter((c) => !hits.has(bareTitleKey(c.title)) && !songByKey(c));
       const step = Math.max(1, Math.floor(fresh.length / 6));
       await listenToAll(fresh.filter((_, j) => j % step === 0).slice(0, 6), job, { discovered: !mine.has(k) });
-      const cands = (songsByArtist().get(k) || []).filter((s) => !st.exclude.has(s.id) && !shownIds.has(s.id) && !hits.has(bareTitleKey(s.title)));
+      const cands = (songsByArtist().get(k) || []).filter((s) => !blocked(s) && !recent.tracks.has(recording(s)) && !st.exclude.has(s.id) && !shownIds.has(s.id) && !hits.has(bareTitleKey(s.title)));
       const top = cands.map((s) => ({ s, ...scorer(s) })).sort((a, b) => b.score - a.score)[0];
-      if (top) { picks.push({ ...top, k, name }); drawDeep(picks, st); }
+      if (top) { rememberList(st, "discover", [top.s]); picks.push({ ...top, k, name }); drawDeep(picks, st); }
     }
     status(picks.length ? `${picks.length} deep cuts: the closest match in each catalog that isn't one of the artist's well-known songs.` : "No deep cuts found for this search. Try one with artists you know well.");
     endProgress(true);
@@ -3345,6 +3477,7 @@ async function runRadar() {
   const names = new Map();
   for (const [k, n] of Object.entries(taste.liked)) names.set(k, { name: n, why: "liked" });
   for (const g of [...(lastSearch?.state?.groups || []), ...(plState?.groups || [])]) if (!names.has(g.key)) names.set(g.key, { name: g.name, why: "results" });
+  for (const key of taste.banned) names.delete(key);
   if (!names.size) return say("Like (👍) some songs in your results first, or run a search, so Crate knows whose new music to check.", true);
   radarCancelled = false; $("stopRadar").disabled = false; $("stopRadar").classList.remove("hidden");
   radarBusy = true; $("radarBtn").disabled = true; $("radarList").textContent = "";
@@ -3381,7 +3514,7 @@ async function runRadar() {
     }));
     if (radarCancelled) return;
     const ol = $("radarList");
-    keep.filter((r) => r.s).forEach((r, i) => {
+    keep.filter(r => r.s && !blocked(r.s)).forEach((r, i) => {
       const type = { album: "Album", single: "Single", ep: "EP", compile: "Compilation" }[r.al.record_type] || "Release";
       const when = new Date(r.al.release_date + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
       const from = r.al.title && bareTitleKey(r.al.title) !== bareTitleKey(r.s.title) ? ` "${r.al.title}"` : "";
@@ -3389,7 +3522,8 @@ async function runRadar() {
     });
     paintButtons();
     endProgress(true);
-    say(keep.length ? `${keep.length} new release${keep.length === 1 ? "" : "s"} from the last four months. ▶ plays a song from each.` : `Nothing new in the last four months from these ${list.length} artists. Like more songs to widen the radar.`);
+    const count = ol.childElementCount;
+    say(count ? `${count} new release${count === 1 ? "" : "s"} from the last four months. ▶ plays a song from each.` : `Nothing new in the last four months from these ${list.length} artists. Like more songs to widen the radar.`);
   } catch (e) { say(e.message, true); }
   finally { $("stopRadar").classList.add("hidden"); if (radarCancelled) say("Release check cancelled."); radarBusy = false; $("radarBtn").disabled = false; endProgress(false); }
 }
@@ -3495,6 +3629,14 @@ document.querySelectorAll("[data-flow]").forEach((b) => b.addEventListener("clic
 (async () => {
   dbh = await openDB();
   await loadAll();
+  // Restore pre-upgrade dislikes across services when their metadata is available.
+  taste.hidden ||= [];
+  for (const id of taste.passes) {
+    const s = songs.get(id);
+    if (s && !taste.hidden.some(t => t.key === recording(s))) {
+      taste.hidden.push({id, title:s.title, artist:s.artist, key:recording(s)});
+    }
+  }
   if (!songs.size) {
     // A library.json placed next to the page gives every visitor a ready-made library.
     try {
@@ -3504,6 +3646,7 @@ document.querySelectorAll("[data-flow]").forEach((b) => b.addEventListener("clic
   }
   updateStat();
   renderTaste();
+  refreshHistoryControls();
 
 })();
 

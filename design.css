@@ -160,3 +160,11 @@ input[type=file]{max-width:100%}
 .ratingState{grid-column:1/-1;text-align:center;font-size:13px;font-weight:600;color:#94edc0}
 .ratingState:empty{display:none}
 .thumbs [data-t=pass][aria-pressed=true]~.ratingState{color:#ffa4bd}
+#historyTools{margin:18px 0}
+#historyTools>summary{justify-content:space-between}
+#historyTools h3{font-size:17px}
+#hiddenPicks{padding:0;color:var(--mute)}
+#hiddenPicks li{display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0}
+#hiddenPicks button{flex:none}
+button.hideArtist{font-size:13px;color:var(--mute);min-height:36px}
+button.hideArtist[aria-pressed=true]{color:var(--hot)}

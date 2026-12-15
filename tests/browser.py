@@ -28,7 +28,7 @@ with sync_playwright() as pw:
             return r.fulfill(
                 content_type="application/javascript",
                 body=(root / "app.js").read_text()
-                + """\nwindow.test={readFeedback,loadPlaylist,parsePlaylist,activeTune,importData,flowOrder,pickArtists,renderResults, P,songs,updateStat,listenTo,checkPlaylistLink,renderPlaylistSummary};""",
+                + """\nwindow.test={rememberList,recentExclusions,recording,blocked,tasteMark,readFeedback,loadPlaylist,parsePlaylist,activeTune,importData,flowOrder,pickArtists,renderResults, P,songs,updateStat,listenTo,checkPlaylistLink,renderPlaylistSummary};""",
             )
         if u.startswith("https://media.example/"):
             return r.fulfill(content_type="audio/wav", body=audio.getvalue())
@@ -68,7 +68,9 @@ with sync_playwright() as pw:
     p.uncheck("#skipUnder")
     p.fill("#underNum", "12k")
     p.check("#skipUnder")
-    assert p.is_disabled("#underNum2") and "12,000" not in p.inner_text(".summary >> nth=0")
+    assert p.is_disabled("#underNum2") and "12,000" not in p.inner_text(
+        ".summary >> nth=0"
+    )
     p.uncheck("#skipUnder")
     assert p.input_value("#underNum2") == "12,000"
     p.uncheck("#tuneS .skip input[aria-label='No preference for Energy']")
@@ -157,7 +159,12 @@ with sync_playwright() as pw:
     p.click("#pClose")
     p.click("[data-view=search]")
     rating = p.locator("#resultList .thumbs").first
-    for action, label in [("like","Liked"),("pass","Disliked"),("pass",""),("like","Liked")]:
+    for action, label in [
+        ("like", "Liked"),
+        ("pass", "Disliked"),
+        ("pass", ""),
+        ("like", "Liked"),
+    ]:
         rating.locator(f"[data-t={action}]").click()
         assert rating.locator(".ratingState").text_content() == label
     assert p.evaluate("""async()=>{
@@ -195,3 +202,57 @@ with sync_playwright() as pw:
     p.wait_for_function("test.songs.size===12")
     print("ranking, playback, queue, navigation, export and IndexedDB passed", errors)
     assert not errors
+
+    p.click("#historyTools summary")
+    with p.expect_download() as history:
+        p.click("#exportHistory")
+    report = json.loads(history.value.path().read_text())
+    assert set(report) == {"artistCounts", "lists"}
+    assert len(report["lists"]) == 1
+    assert len(report["lists"][0]["tracks"]) == 10
+    assert set(report["lists"][0]["tracks"][0]) == {"artist", "title"}
+    p.click("#clearRecent")
+    p.click("[data-view=search]")
+    assert p.evaluate("""async()=>{
+      const example={id:"a1",title:"Eddie Bauer",artist:"Example Band"};
+      const duplicate={...example,id:"b1",title:"Eddie Bauer (Remastered)"};
+      const other={...example,id:"a2",title:"Another song"};
+      const tracks=[example,duplicate,other];
+      const emb=btoa(String.fromCharCode(...new Uint8Array(new Float32Array([1,0]).buffer)));
+      await test.importData({songs:tracks.map(s=>({...s,emb}))});
+      const run=async()=>test.pickArtists(new Float32Array([1,0]),new Set(),new Set(),undefined,null,new Set(),30);
+      const matched=async()=> (await run()).groups.find(g=>g.key==="example band");
+      if ((await matched()).songs.length!==2) throw Error("Duplicate");
+      const st={};
+      test.rememberList(st,"playlist",[example]);
+      test.rememberList(st,"playlist",[example]);
+      if (JSON.parse(localStorage["crate.recentLists"]).length!==1) throw Error("Redraw");
+      for(let i=0;i<20;i++){
+        const result=await matched();
+        if(i<5 && result) throw Error("Repeated artist "+i);
+        if(i>=5 && (!result || result.songs.length!==1 || result.songs[0].s.id!=="a2")) throw Error("Repeated title "+i);
+        test.rememberList({},"discover",[{artist:"Extra "+i,title:"Example"}]);
+      }
+      if ((await matched()).songs.length!==2) throw Error("Expiry");
+      test.tasteMark(example,"pass");
+      if (!test.blocked(duplicate) || test.blocked(other)) throw Error("Dislike");
+      test.renderResults(await run());
+      return true;
+    }""")
+    p.locator('[data-artist="example band"]').first.click()
+    p.reload()
+    p.wait_for_function("test.songs.size===15")
+    assert p.evaluate('test.blocked(test.songs.get("a2"))')
+    p.click("[data-view=library]")
+    if not p.locator("#historyTools").evaluate("el=>el.open"):
+        p.click("#historyTools summary")
+    p.click('#hiddenPicks button[aria-label="Restore example band"]')
+    assert p.evaluate(
+        '!test.blocked(test.songs.get("a2")) && test.blocked(test.songs.get("b1"))'
+    )
+    p.click('#hiddenPicks button[aria-label*="Eddie Bauer"]')
+    assert p.evaluate('!test.blocked(test.songs.get("b1"))')
+    assert not errors, errors
+    print(
+        "Cooldowns, cross-provider duplicates, restore, reload and history export passed"
+    )
