@@ -165,6 +165,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <div class="ends"><span>Any size</span><span>Deep underground</span></div>
     <div class="underexact"><label for="underNum">Or type a fan limit:</label> <input type="text" id="underNum" inputmode="numeric" placeholder="e.g. 25000"></div>
   </div>
+  <div id="tuneS" class="tune" data-kind="search"></div>
   <div class="opts">
     <span>You'll get the 10 closest-matching artists new to you, each with their songs ranked by how much you're likely to like them. Artist sizes come from Deezer fan counts.</span>
   </div>
@@ -218,7 +219,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
   <p id="explainSummary" class="hidden"></p>
   <p id="explainStatus" class="hint" role="status"></p>
-  <div id="tuneS" class="tune" data-kind="search"></div>
   <div id="flowS" class="extra hidden" data-queue></div>
   <div id="deepBox" class="extra hidden" data-queue>
     <h3>Deep cuts</h3>
@@ -300,6 +300,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <div class="ends"><span>Any size</span><span>Deep underground</span></div>
     <div class="underexact"><label for="underNum2">Or type a fan limit:</label> <input type="text" id="underNum2" inputmode="numeric" placeholder="e.g. 25000"></div>
   </div>
+  <div id="tuneP" class="tune" data-kind="playlist"></div>
   <div class="findrow">
     <button class="main" id="plFind">Find songs for this playlist</button>
     <button id="plCancel" class="hidden">Cancel</button>
@@ -317,7 +318,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
       <button data-flow="playlist">Make a flowing playlist</button>
     </div>
   </div>
-  <div id="tuneP" class="tune" data-kind="playlist"></div>
   <div id="flowP" class="extra hidden" data-queue></div>
   <ol id="plList"></ol>
   <div id="plSameBox" class="hidden">
@@ -350,7 +350,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .tune .thead{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px}
 .tune .thead b{font-family:Syne,Inter,sans-serif;font-size:16px}
 .tune label{font-size:14px;margin:0}
-.tune input{width:100%;accent-color:var(--acc);height:32px;margin:0}
+.tune .axis{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.tune .skip{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:400;cursor:pointer;min-height:32px}
+.tune .skip input{accent-color:var(--acc);width:17px;height:17px;margin:0}
+.tune input:disabled,.tune input:disabled + .ends{opacity:.55}
+.tune input[type=range]{width:100%;accent-color:var(--acc);height:32px;margin:0}
 .tune .ends{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin-top:-6px}
 .thumbs{display:flex;gap:4px;flex:none}
 .thumbs button{width:40px;min-height:40px;padding:0;font-size:16px;background:transparent}
@@ -433,6 +437,6 @@ body.hasplayer{padding-bottom:150px}
   </div>
   <div class="pseek"><span id="pCur">0:00</span><input type="range" id="pSeek" min="0" max="1000" step="1" value="0" aria-label="Position in the song"><span id="pDur">0:00</span></div>
 </div>
-<script type="module" src="app.js?v=48"></script>
+<script type="module" src="app.js?v=50"></script>
 </body>
 </html>

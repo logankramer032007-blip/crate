@@ -1195,6 +1195,11 @@ const TUNE = [
 for (const t of TUNE) if (t.up) { const ix = (w) => ALL_TRAITS.findIndex((x) => x.w === w); t.ui = t.up.map(ix).filter((i) => i >= 0); t.di = t.down.map(ix).filter((i) => i >= 0); }
 let tuneNow = { energy: 0, mood: 0, polish: 0, era: 0 };
 try { tuneNow = { ...tuneNow, ...(JSON.parse(localStorage.getItem("crate.tune")) || {}) }; } catch {}
+let ignoredAxes = new Set();
+try { ignoredAxes = new Set(JSON.parse(localStorage.getItem("crate.ignoredAxes") || "[]")); } catch {}
+function activeTune() {
+  return Object.fromEntries(TUNE.map(({ k }) => [k, ignoredAxes.has(k) ? 0 : tuneNow[k]]));
+}
 function songProfile(x) {
   if (x.prof) return x.prof;
   if (!traitVecs) return null;
@@ -1228,7 +1233,7 @@ function rankOf(g, desc, scale, tune = desc?.tune) {
 function reRank(state, n) {
   const pool = state.pool || state.groups;
   if (!pool?.length || !state.scorer) return;
-  const tune = { ...tuneNow, mid: medianBegin(pool) };
+  const tune = { ...activeTune(), mid: medianBegin(pool) };
   if (state.desc) state.desc.tune = tune; else state.tune = tune;
   const r = (g) => rankOf(g, state.desc, state.scorer.scale, tune);
   const sorted = [...pool].filter((g) => !taste.banned.includes(g.key)).sort((a, b) => r(b) - r(a));
@@ -1236,36 +1241,58 @@ function reRank(state, n) {
   for (const g of sorted) { if (out.length >= n) break; if (!g.isNew) out.push(g); }
   state.groups = out.sort((a, b) => r(b) - r(a));
 }
+const tuneControls = [];
 function makeTunePanel(el) {
   const kind = el.dataset.kind;
   el.textContent = "";
   const head = document.createElement("div"); head.className = "thead";
-  const h = document.createElement("b"); h.textContent = "Tune these picks";
-  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Slide to re-rank instantly. New searches use it too.";
+  const h = document.createElement("b"); h.textContent = "Tune your search";
+  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Choose what matters to you. Changes also update existing results.";
   const reset = document.createElement("button"); reset.className = "linkish"; reset.textContent = "Reset";
   head.append(h, hint, reset); el.append(head);
-  const inputs = {};
   for (const t of TUNE) {
     const wrap = document.createElement("div");
     const id = `tune-${kind}-${t.k}`;
     const lab = document.createElement("label"); lab.htmlFor = id; lab.textContent = t.label;
     const inp = document.createElement("input"); inp.type = "range"; inp.id = id; inp.min = "-100"; inp.max = "100"; inp.step = "1"; inp.dataset.k = t.k;
-    inp.value = String(Math.round(tuneNow[t.k] * 50));
-    inp.setAttribute("aria-valuetext", `${t.lo} to ${t.hi}: ${inp.value}`);
+    const axis = document.createElement("div"); axis.className = "axis";
+    const skip = document.createElement("label"); skip.className = "skip";
+    const box = document.createElement("input"); box.type = "checkbox";
+    box.setAttribute("aria-label", `No preference for ${t.label}`);
+    skip.append(box, "No preference");
+    axis.append(lab, skip);
+    box.addEventListener("change", () => {
+      if (box.checked) ignoredAxes.add(t.k); else ignoredAxes.delete(t.k);
+      tuneChanged(kind);
+    });
     const ends = document.createElement("div"); ends.className = "ends";
     const a = document.createElement("span"); a.textContent = t.lo; const b = document.createElement("span"); b.textContent = t.hi;
-    ends.append(a, b); wrap.append(lab, inp, ends); el.append(wrap);
-    inputs[t.k] = inp;
+    ends.append(a, b); wrap.append(axis, inp, ends); el.append(wrap);
+    tuneControls.push({ t, inp, box });
     inp.addEventListener("input", () => { tuneNow[t.k] = +inp.value / 50; tuneChanged(kind); });
   }
-  reset.addEventListener("click", () => { for (const t of TUNE) { tuneNow[t.k] = 0; inputs[t.k].value = "0"; } tuneChanged(kind); });
+  reset.addEventListener("click", () => {
+    ignoredAxes.clear();
+    for (const t of TUNE) tuneNow[t.k] = 0;
+    tuneChanged(kind);
+  });
+}
+function syncTuneControls() {
+  for (const { t, inp, box } of tuneControls) {
+    box.checked = inp.disabled = ignoredAxes.has(t.k);
+    inp.value = String(Math.round(tuneNow[t.k] * 50));
+    inp.setAttribute("aria-valuetext", `${t.lo} to ${t.hi}: ${inp.value}`);
+  }
 }
 let tuneTimer = null;
 function tuneChanged(kind) {
-  try { localStorage.setItem("crate.tune", JSON.stringify(tuneNow)); } catch {}
-  // Keep the other section's sliders showing the same setting.
-  document.querySelectorAll(".tune input[type=range]").forEach((i) => { if (document.activeElement !== i) i.value = String(Math.round(tuneNow[i.dataset.k] * 50)); });
+  try {
+    localStorage.setItem("crate.tune", JSON.stringify(tuneNow));
+    localStorage.setItem("crate.ignoredAxes", JSON.stringify([...ignoredAxes]));
+  } catch {}
+  syncTuneControls();
   clearTimeout(tuneTimer);
+  if (!(kind === "search" ? lastSearch?.state?.groups?.length : plState?.groups?.length)) return;
   tuneTimer = setTimeout(async () => {
     if (!traitVecs) { try { await getTraitVecs(); } catch {} }
     if (kind === "search" && lastSearch?.state?.groups?.length) { reRank(lastSearch.state, ARTISTS); renderResults(lastSearch.state); }
@@ -1273,6 +1300,7 @@ function tuneChanged(kind) {
   }, 120);
 }
 document.querySelectorAll(".tune").forEach(makeTunePanel);
+syncTuneControls();
 
 /* ---------- results: 10 artists that fit the vibe, each with their songs ranked ---------- */
 const ARTISTS = 10, SONGS_MAX = 4, SONGS_TO_HEAR = 6;
@@ -1347,7 +1375,8 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   // Artists you've already been shown slide down a bit each time, so repeat searches bring new names.
   // Sharing a producer with your songs, or being played by the same listeners, is a strong hint of the
   // same niche: both push an artist up the list. Your tuning sliders and learned taste count too (see rankOf).
-  const tune = desc?.tune ? desc.tune : null;
+  const tune = activeTune();
+  if (desc) desc.tune = tune;
   const rank = (g) => rankOf(g, desc, scorer.scale, tune);
   const groups = keys.filter((k) => !taste.banned.includes(k)).map((k) => groupFor(k, scorer, exclude)).filter(Boolean)
     .map((g) => ({ ...g, isNew: !mine.has(g.key), producer: desc?.producers?.get(g.key) || null, listeners: desc?.listeners?.get(g.key) || null }));
@@ -1896,7 +1925,7 @@ $("find").addEventListener("click", async () => {
       let textEmb = null;
       try { status("Matching songs against the written description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
       check(job);
-      desc = { vecs, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, tune: { ...tuneNow } };
+      desc = { vecs, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, tune: activeTune() };
     }
     let { groups, scorer, shortBy, pool } = await pickArtists(target, exclude, seedKeys, lvl, desc, undefined, undefined, null, job);
     check(job);
@@ -2770,7 +2799,7 @@ async function findForPlaylist(state, job) {
   let textEmb = null;
   try { plStatus("Matching songs against the playlist's description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
   check(job);
-  state.desc = { vecs, weights: withTaste(descWeights(state.d.profile, state.d.tags.length > 0)), textEmb, tags: state.d.tags, year: null, many: true, producers: pr.links, listeners: lb, tune: { ...tuneNow } };
+  state.desc = { vecs, weights: withTaste(descWeights(state.d.profile, state.d.tags.length > 0)), textEmb, tags: state.d.tags, year: null, many: true, producers: pr.links, listeners: lb, tune: activeTune() };
   const pick = () => pickArtists(state.target, state.exclude, state.seedKeys, lvl, state.desc, state.skip, PL_SHOW, state.targets, job);
   let r = await pick();
   check(job);
