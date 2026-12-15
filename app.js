@@ -1,4 +1,7 @@
 // Crate: sound-based music discovery that runs in the browser.
+function inView(name) {
+  return document.querySelector("[data-view][aria-selected=true]").dataset.view === name;
+}
 const $ = (id) => document.getElementById(id);
 const MODEL_ID = "Xenova/larger_clap_music_and_speech";
 const SR = 48000, CHUNK = 480000; // the model listens to 10-second clips at 48 kHz
@@ -102,18 +105,24 @@ function showProgress({ loaded, total, file }) {
 let hideTimer;
 function hideProgressSoon() { clearTimeout(hideTimer); hideTimer = setTimeout(() => $("modelBar").classList.add("hidden"), 800); }
 
-// Start the listening AI as soon as the page opens, so the first click isn't a silent 20-30 second wait.
+// Load models on demand, after the listener chooses an input.
 let warm = null;
 function warmUp() {
   if (!warm) {
     $("modelBar").classList.remove("hidden");
     $("modelText").textContent = "Getting the listening AI ready…";
-    warm = ask("load").then(() => { $("modelBar").classList.add("hidden"); }).catch(() => { $("modelText").textContent = "The listening AI couldn't start in this browser. Try Chrome or Edge."; });
+    warm = ask("load").then(() => $("modelBar").classList.add("hidden")).catch(error => {
+      if (!isCancel(error)) {
+        resetAudioWorker();
+        throw new Error("Couldn’t load the listening model. Check your connection and try again.");
+      }
+      throw error;
+    });
   }
   return warm;
 }
 
-// Cancelling: stop the AI right away by shutting its worker down, then start a fresh one in the background.
+// Cancelling: stop the AI right away by shutting its worker down, then recreate it on demand.
 class Cancelled extends Error { constructor() { super("Cancelled"); this.cancelled = true; } }
 const isCancel = (e) => !!(e && e.cancelled);
 function check(job) { if (job && job.cancelled) throw new Cancelled(); }
@@ -122,7 +131,6 @@ function resetAudioWorker() {
   for (const p of pending.values()) p.reject(new Cancelled());
   pending.clear(); fileProgress.clear(); warm = null;
   $("modelBar").classList.add("hidden");
-  setTimeout(warmUp, 300);
 }
 
 /* ---------- audio ---------- */
@@ -210,11 +218,22 @@ function editDistance(a, b) {
       dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return dp[a.length][b.length];
 }
-async function searchSongs(query, limit = 8) {
+async function searchSongs(query, limit = 8, partial = null) {
   if (/^audius:/i.test(query)) return audiusSongs(query.slice(7).trim(), limit);
   const words = norm(query).split(" ").filter((w) => w && w !== "by");
   const clean = words.join(" ");
-  const [a, d, au] = await Promise.all([appleSongs(clean, 12), deezerSongs(clean, 12), audiusSongs(query, 12)]);
+  const requests = [appleSongs(clean, 12), deezerSongs(clean, 12), audiusSongs(query, 12)];
+  // A slow catalog should not hold up the first usable suggestions.
+  const available = [[], [], []];
+  const timer = partial && setTimeout(() => {
+    if (available.some(rows => rows.length)) partial(rankSuggestions(words, limit, ...available));
+  }, 650);
+  try {
+    await Promise.all(requests.map(async (request, i) => { available[i] = await request; }));
+    return rankSuggestions(words, limit, ...available);
+  } finally { clearTimeout(timer); }
+}
+function rankSuggestions(words, limit, a, d, au) {
   const seen = new Map();
   const near = (w, list) => w.length >= 3 && list.some((x) => Math.abs(x.length - w.length) <= 1 && editDistance(w, x) <= 1);
   const rate = (c, i, n, weight) => {
@@ -379,6 +398,7 @@ $("ownFiles").addEventListener("change", async (e) => {
 
 /* ---------- library tools ---------- */
 function updateStat() {
+  if ($("collection").open) renderCollection();
   const n = songs.size;
   const mine = myArtists().size;
   const found = new Set([...songs.values()].filter((s) => s.discovered).map((s) => norm(s.artist))).size;
@@ -398,8 +418,8 @@ async function importData(data) {
   for (const s of data.songs) {
     if (!s.id || !s.emb || songs.has(s.id)) continue;
     await saveSong({
-      id: String(s.id), source: ["file", "deezer"].includes(s.source) ? s.source : "apple", title: String(s.title || ""), artist: String(s.artist || ""),
-      album: String(s.album || ""), artwork: httpsOnly(s.artwork), previewUrl: httpsOnly(s.previewUrl), appleUrl: httpsOnly(s.appleUrl),
+      id: String(s.id), source: ["file", "deezer", "audius"].includes(s.source) ? s.source : "apple", title: String(s.title || ""), artist: String(s.artist || ""),
+      audiusPath: String(s.audiusPath || ""), album: String(s.album || ""), artwork: httpsOnly(s.artwork), previewUrl: httpsOnly(s.previewUrl), appleUrl: httpsOnly(s.appleUrl),
       discovered: !!s.discovered, emb: fromB64(s.emb),
     });
     n++;
@@ -444,19 +464,21 @@ function suggestRow(c, label) {
   li.setAttribute("role", "option");
   const img = document.createElement(c.artwork ? "img" : "div");
   img.className = "sart";
-  if (c.artwork) { img.src = c.artwork; img.alt = ""; } else img.textContent = "♪";
+  if (c.artwork) { img.loading = "lazy"; img.src = c.artwork; img.alt = ""; } else img.textContent = "♪";
   const txt = document.createElement("div"); txt.className = "stxt";
   const t = document.createElement("div"); t.className = "st"; t.textContent = c.title;
   const a = document.createElement("div"); a.className = "sa"; a.textContent = c.artist;
   txt.append(t, a);
   const tag = document.createElement("span"); tag.className = "ssrc"; tag.textContent = label;
   li.append(img, txt, tag);
-  li.addEventListener("mousedown", (e) => { e.preventDefault(); chooseSuggestion(c); });
+  li.addEventListener("mousedown", e => e.preventDefault());
+  li.addEventListener("click", () => chooseSuggestion(c));
   return li;
 }
 function drawSuggestions(lib, online, loading) {
   const ul = $("suggest");
   ul.textContent = "";
+  $("libSearch").removeAttribute("aria-activedescendant");
   suggestItems = []; suggestIndex = -1;
   const libKeys = new Set(lib.map(songKey));
   for (const s of lib) { ul.append(suggestRow(s, "In your library")); suggestItems.push(s); }
@@ -472,7 +494,12 @@ function highlight(i) {
   const rows = [...$("suggest").querySelectorAll("li[role=option]")];
   if (!rows.length) return;
   suggestIndex = (i + rows.length) % rows.length;
-  rows.forEach((r, k) => r.classList.toggle("on", k === suggestIndex));
+  rows.forEach((r, k) => {
+    r.id = "option-" + k;
+    r.classList.toggle("on", k === suggestIndex);
+    r.setAttribute("aria-selected", String(k === suggestIndex));
+  });
+  $("libSearch").setAttribute("aria-activedescendant", rows[suggestIndex].id);
   rows[suggestIndex].scrollIntoView({ block: "nearest" });
 }
 $("libSearch").addEventListener("input", () => {
@@ -484,15 +511,21 @@ $("libSearch").addEventListener("input", () => {
   const lib = [...songs.values()].filter((s) => q.split(" ").every((w) => norm(`${s.title} ${s.artist}`).includes(w))).slice(0, 3);
   drawSuggestions(lib, [], true);
   suggestTimer = setTimeout(async () => {
-    const online = await searchSongs(raw, 8);
-    if (seq === suggestSeq) drawSuggestions(lib, online, false);
+    const update = (items, loading) => {
+      if (seq !== suggestSeq || document.activeElement !== $("libSearch")) return;
+      // Keep a highlighted option stable even if another catalog answers late.
+      if (suggestIndex < 0) drawSuggestions(lib, items, loading);
+      else if (!loading) $("suggest").querySelector(".shint")?.remove();
+    };
+    const online = await cachedSuggestions(raw, items => update(items, true));
+    update(online, false);
   }, 250);
 });
 $("libSearch").addEventListener("keydown", (e) => {
   const open = !$("suggest").classList.contains("hidden") && suggestItems.length;
   if (e.key === "ArrowDown" && open) { e.preventDefault(); highlight(suggestIndex + 1); }
   else if (e.key === "ArrowUp" && open) { e.preventDefault(); highlight(suggestIndex - 1); }
-  else if (e.key === "Escape") { $("suggest").classList.add("hidden"); }
+  else if (e.key === "Escape") { suggestSeq++; clearTimeout(suggestTimer); $("suggest").classList.add("hidden"); }
   else if (e.key === "Enter") {
     e.preventDefault();
     if (open && suggestIndex >= 0) chooseSuggestion(suggestItems[suggestIndex]);
@@ -508,7 +541,14 @@ function chooseSuggestion(c) {
   $("libSearch").value = "";
   clearTimeout(suggestTimer); suggestSeq++;
   if (picked.length + pickJobs.length >= MAX_PICKS) return status(`You can blend up to ${MAX_PICKS} songs. Remove one (✕) to add another.`, true);
-  const p = addPick(c).catch((e) => status(e.message, true)).finally(() => { pickJobs = pickJobs.filter((x) => x !== p); renderPicked(); });
+  const job = { cancelled: false };
+  const p = addPick(c, job).catch(e => {
+    if (!job.cancelled && !isCancel(e)) status(e.message, true);
+  }).finally(() => {
+    pickJobs = pickJobs.filter(x => x !== p);
+    renderPicked();
+  });
+  p.job = job;
   pickJobs.push(p);
   renderPicked(c);
   $("libSearch").focus();
@@ -540,7 +580,21 @@ async function addFromSearch(query, job) {
   return addPick(results[0], job);
 }
 let shownBreakdowns = "";
+function cancelPicks() {
+  for (const p of pickJobs) p.job.cancelled = true;
+  pickJobs = [];
+  renderPicked();
+}
+$("stopPick").onclick = () => {
+  cancelPicks();
+  if (finding) $("cancelFind").click();
+  else {
+    if (!adding && !plBusy) resetAudioWorker();
+    status("Analysis cancelled. Choose another song to continue.");
+  }
+};
 function renderPicked(loading) {
+  $("stopPick").classList.toggle("hidden", !pickJobs.length);
   if (picked.join("|") !== shownBreakdowns) { shownBreakdowns = picked.join("|"); renderBreakdowns(); }
   const box = $("picked");
   box.textContent = "";
@@ -558,7 +612,11 @@ function renderPicked(loading) {
     const s = songs.get(id);
     if (!s) continue;
     const chip = document.createElement("span");
-    chip.textContent = `${s.title} — ${s.artist}`;
+    if (s.artwork) {
+      const img = new Image(); img.src = s.artwork; img.alt = ""; chip.append(img);
+    }
+    chip.append(`${s.title} — ${s.artist}`);
+    if (s.previewUrl || s.applePreview) chip.append(playButton(s));
     const x = document.createElement("button");
     x.textContent = "✕"; x.setAttribute("aria-label", `Remove ${s.title}`);
     x.addEventListener("click", () => { picked = picked.filter((p) => p !== id); renderPicked(); });
@@ -1278,10 +1336,10 @@ const tuneControls = [];
 function makeTunePanel(el) {
   const kind = el.dataset.kind;
   const head = document.createElement("div"); head.className = "thead";
-  const h = document.createElement("b"); h.textContent = "Tune your search";
-  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Choose what matters to you. Changes also update existing results.";
+
+  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Artist size applies to new searches. The other sliders also update current results.";
   const reset = document.createElement("button"); reset.className = "linkish"; reset.textContent = "Reset";
-  head.append(h, hint, reset); el.prepend(head);
+  head.append(hint, reset); el.prepend(head);
   for (const t of TUNE) {
     const wrap = document.createElement("div");
     const id = `tune-${kind}-${t.k}`;
@@ -1299,21 +1357,27 @@ function makeTunePanel(el) {
     });
     const ends = document.createElement("div"); ends.className = "ends";
     const a = document.createElement("span"); a.textContent = t.lo; const b = document.createElement("span"); b.textContent = t.hi;
+    const value = document.createElement("output");
+    value.htmlFor.add(id);
+    axis.insertBefore(value, skip);
     ends.append(a, b); wrap.append(axis, inp, ends); el.append(wrap);
-    tuneControls.push({ t, inp, box });
+    tuneControls.push({ t, inp, box, value });
     inp.addEventListener("input", () => { tuneNow[t.k] = +inp.value / 50; tuneChanged(kind); });
   }
   reset.addEventListener("click", () => {
+    setUnderMax(Infinity);
     ignoredAxes.clear();
     for (const t of TUNE) tuneNow[t.k] = 0;
     tuneChanged(kind);
   });
 }
 function syncTuneControls() {
-  for (const { t, inp, box } of tuneControls) {
+  for (const { t, inp, box, value } of tuneControls) {
     box.checked = inp.disabled = ignoredAxes.has(t.k);
     inp.value = String(Math.round(tuneNow[t.k] * 50));
-    inp.setAttribute("aria-valuetext", `${t.lo} to ${t.hi}: ${inp.value}`);
+    value.textContent = box.checked ? "Off" : +inp.value === 0 ? "Balanced" :
+      `${+inp.value < 0 ? t.lo : t.hi} · ${Math.abs(inp.value)}%`;
+    inp.setAttribute("aria-valuetext", value.textContent);
   }
 }
 let tuneTimer = null;
@@ -1323,6 +1387,7 @@ function tuneChanged(kind) {
     localStorage.setItem("crate.ignoredAxes", JSON.stringify([...ignoredAxes]));
   } catch {}
   syncTuneControls();
+  summarizeTune();
   clearTimeout(tuneTimer);
   if (!(kind === "search" ? lastSearch?.state?.groups?.length : plState?.groups?.length)) return;
   tuneTimer = setTimeout(async () => {
@@ -1807,72 +1872,32 @@ let statusTarget = "findStatus"; // the playlist section points this at its own 
 const status = (m, err) => { const el = $(statusTarget); el.textContent = m; el.classList.toggle("err", !!err); progressFrom(statusTarget, m); };
 
 /* ---------- loading bars ---------- */
-// Each search moves through known steps. Each step owns a slice of the bar, and "(3 of 10)" fills that slice.
-const STEPS = {
-  find: [
-    [/^Looking up "|^Listening to "|^Finishing the songs|^Listening to your file/, 0, 6],
-    [/^Reading your (song|songs|file|description)/, 6, 12],
-    [/^Looking up who produced/, 12, 15], [/^Same producer:/, 15, 22],
-    [/^Seeing what people who play/, 22, 24], [/^Listeners also play/, 24, 34],
-    [/^Finding artists related|^Digging deeper/, 34, 36], [/^Discovering new artists like/, 36, 50],
-    [/^Searching playlists for/, 50, 53], [/^Checking how big/, 53, 55], [/^Finding artists that fit the description/, 55, 66],
-    [/^Matching songs against/, 66, 68], [/^Checking what kind of music/, 68, 76],
-    [/^Following the trail from/, 76, 78], [/^Following the trail:/, 78, 86],
-    [/^Listening to more songs by/, 86, 99],
-  ],
-  playlist: [
-    [/^Getting started|^Opening the|^Reading|^Asking|^Looking up the playlist/, 0, 3],
-    [/^Listening to your playlist/, 3, 46], [/^Reading the playlist's genres/, 46, 50],
-    [/^Looking up who produced/, 50, 52], [/^Same producer:/, 52, 56],
-    [/^Seeing what people who play/, 56, 57], [/^Listeners also play/, 57, 63],
-    [/^Finding artists related|^Digging deeper/, 63, 64], [/^Discovering new artists like/, 64, 70],
-    [/^Searching playlists for/, 70, 72], [/^Checking how big/, 72, 73], [/^Finding artists that fit the description/, 73, 80],
-    [/^Matching songs against/, 80, 81], [/^Checking what kind of music/, 81, 85],
-    [/^Following the trail from/, 85, 86], [/^Following the trail:/, 86, 89],
-    [/^Listening to more by artists on your playlist/, 89, 94], [/^Listening to more songs by/, 94, 99],
-  ],
-  deep: [[/^Digging for deep cuts/, 0, 99]],
-  radar: [[/^Checking .* for new releases/, 0, 95]],
-  newlist: [
-    [/^Reading your notes/, 0, 4], [/^Finding artists related|^Digging deeper/, 4, 8], [/^Discovering new artists like/, 8, 30],
-    [/^Seeing what people who play/, 30, 32], [/^Listeners also play/, 32, 45],
-    [/^Checking how big/, 45, 47], [/^Checking what kind of music/, 47, 55], [/^Listening to more songs by/, 55, 99],
-  ],
-};
 let prog = null;
 function drawProgress(p) {
   for (const id of p.bars) {
     const el = $(id); if (!el) continue;
     el.classList.remove("hidden");
-    el.querySelector("i").style.width = p.val + "%";
-    el.querySelector("b").textContent = Math.round(p.val) + "%";
-    el.setAttribute("aria-valuenow", String(Math.round(p.val)));
+    el.querySelector("i").style.width = "30%";
+    el.querySelector("b").textContent = "";
+    el.removeAttribute("aria-valuenow");
   }
 }
 function startProgress(statusId, flow, extra = null) {
   if (prog) endProgress(false);
-  prog = { statusId, flow, val: 1, bars: [statusId + "Bar", extra?.bar].filter(Boolean), mirror: extra?.msg || null };
+  prog = { statusId, flow, bars: [statusId + "Bar", extra?.bar].filter(Boolean), mirror: extra?.msg || null };
   drawProgress(prog);
 }
 function progressFrom(statusId, m) {
   if (!prog || prog.statusId !== statusId) return;
   if (prog.mirror && $(prog.mirror)) $(prog.mirror).textContent = m;
-  for (const [re, lo, hi] of STEPS[prog.flow]) {
-    if (!re.test(m)) continue;
-    const of = m.match(/\((\d+) of (\d+)\)/), one = m.match(/\((\d+)\)…/);
-    const frac = of ? (of[1] - 1) / Math.max(1, of[2]) : one ? Math.min(0.95, (one[1] - 1) / 18) : 0;
-    prog.val = Math.max(prog.val, Math.min(99, lo + (hi - lo) * frac));
-    drawProgress(prog);
-    break;
-  }
+  // Each stage reports its own counts in the live status. Overall duration is unknown.
 }
 function endProgress(ok) {
   if (!prog) return;
   const p = prog; prog = null;
   for (const id of p.bars) {
     const el = $(id); if (!el) continue;
-    if (ok) { el.querySelector("i").style.width = "100%"; el.querySelector("b").textContent = "Done"; setTimeout(() => { if (!prog || !prog.bars.includes(id)) el.classList.add("hidden"); }, 900); }
-    else el.classList.add("hidden");
+    el.classList.add("hidden");
   }
 }
 let finding = false, findJob = null, findRun = null;
@@ -1905,7 +1930,7 @@ $("find").addEventListener("click", async () => {
         check(job);
       }
       if (!picked.length) throw new Error("Type a song (and artist) to search from.");
-      if (songs.size < 2) throw new Error("Add some artists to your library below so there are songs to compare with.");
+      // Allow a first song to reach the existing related-artist discovery steps.
       picked.forEach((id) => exclude.add(id));
       status(picked.length > 1 ? "Reading your songs closely…" : "Reading your song closely…");
       try {
@@ -1922,8 +1947,8 @@ $("find").addEventListener("click", async () => {
       lbLinks = await discoverByListeners(picked.map((id) => songs.get(id).artist), job, levelNow());
       check(job);
       await discoverFrom([...new Set(picked.map((id) => songs.get(id).artist))], job, levelNow());
-    } else if (!songs.size) {
-      throw new Error("Your library is empty. Add some artists below first.");
+    } else if (tab === "text" && !songs.size) {
+      throw new Error("Add some artists in Library before searching by description.");
     } else if (tab === "file") {
       if (!seedFile) throw new Error("Choose a song file first.");
       status("Listening to your file…");
@@ -1972,7 +1997,7 @@ $("find").addEventListener("click", async () => {
     const state = { groups, scorer, exclude, desc, target, seedKeys, lvl, skip: new Set(), isText: tab === "text", pool };
     lastSearch = { target, state, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
     renderResults(state);
-    if (!groups.length) throw new Error("No other artists to compare yet. Add more artists below.");
+    if (!groups.length) throw new Error("No other artists to compare yet. Open Library and add a few artists, then try again.");
     job.shown = true;
     await deepen(state, job);
     const nNew = groups.filter((g) => g.isNew).length;
@@ -2007,7 +2032,7 @@ $("moreArtists").addEventListener("click", async () => {
     st.groups = groups;
     noteShown(groups);
     renderResults(st);
-    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (inView("search")) $("results").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
     job.shown = true;
     await deepen(st, job);
     status(`${groups.length} more artists for this vibe. Shown ${st.skip.size + groups.length} so far.`);
@@ -2018,6 +2043,7 @@ $("moreArtists").addEventListener("click", async () => {
 $("cancelFind").addEventListener("click", () => {
   if (!finding || !findJob) return;
   findJob.cancelled = true;
+  if (pickJobs.length) cancelPicks();
   resetAudioWorker();
   status("Cancelling…");
 });
@@ -2031,7 +2057,12 @@ function linkRow(L, cls) {
     if (i === 0) el.className = "first";
     links.append(el);
   });
-  return links;
+  const details = document.createElement("details");
+  details.className = "services";
+  const summary = document.createElement("summary");
+  summary.textContent = "Open in";
+  details.append(summary, links);
+  return details;
 }
 function artistLinks(name) {
   const q = encodeURIComponent(name);
@@ -2042,7 +2073,7 @@ function renderResults(state) {
   ol.textContent = "";
   const groups = state.groups;
   state.soundLines ||= {};
-  $("results").classList.toggle("hidden", !groups.length);
+  $("results").classList.toggle("hidden", !groups.length || !inView("search"));
   $("results").dataset.filled = groups.length ? "1" : "";
   // A new list that hasn't been explained yet: clear the old explanation.
   if (!groups.some((g) => state.soundLines[g.key])) { $("explainSummary").textContent = ""; $("explainSummary").classList.add("hidden"); $("explainStatus").textContent = ""; }
@@ -2086,7 +2117,12 @@ function renderResults(state) {
       const sub = document.createElement("div"); sub.className = "a";
       sub.textContent = si === 0 ? "Best pick for you" : r2 > 0.5 ? "Strong pick" : "Worth a listen";
       txt.append(t, sub, linkRow(searchLinks(x.s), "links small"));
-      row.append(num, txt, thumbs(x.s), playButton(x.s));
+      if (x.s.artwork) {
+        const cover = new Image(); cover.loading = "lazy"; cover.alt = "";
+        cover.className = "trackArt"; cover.src = x.s.artwork;
+        row.append(cover);
+      } else row.append(num);
+      row.append(txt, thumbs(x.s), playButton(x.s));
       list.append(row);
     });
     li.append(head, list);
@@ -2129,10 +2165,12 @@ async function applePreview(s) {
 function songButtons() { return [...document.querySelectorAll("button.play")]; }
 function paintButtons() {
   const cur = P.queue[P.i];
+  if ($("upNext").open) markCurrent();
   for (const b of songButtons()) {
     const on = cur && b.dataset.song === cur.id;
     b.textContent = on && P.playing ? "❚❚" : "▶";
     b.classList.toggle("on", !!on);
+    b.setAttribute("aria-label", (on && P.playing ? "Pause " : "Play ") + b._song.title);
   }
   $("pPlay").textContent = P.playing ? "❚❚" : "▶";
   $("pPlay").setAttribute("aria-label", P.playing ? "Pause" : "Play");
@@ -2142,7 +2180,7 @@ function paintButtons() {
 P.pos = () => (P.mode && P.el ? P.el.currentTime || 0 : 0);
 P.dur = () => (P.mode && P.el ? P.el.duration || 0 : 0);
 setInterval(() => {
-  if (!P.mode || P.dragging) return;
+  if (!P.mode || P.dragging || document.hidden) return;
   const d = P.dur(), t = P.pos();
   $("pCur").textContent = fmtTime(t); $("pDur").textContent = fmtTime(d);
   $("pSeek").value = d ? String(Math.round((t / d) * 1000)) : "0";
@@ -2170,10 +2208,10 @@ async function playAt(i) {
   const seq = ++P.seq;
   showBar(s); $("pSrc").textContent = "Loading the preview…"; paintButtons();
   let first = null;
-  try { first = await applePreview(s); } catch {}
+  try { first = s.source === "audius" ? s.previewUrl : await applePreview(s); } catch {}
   if (seq !== P.seq) return;
   playPreview(s, seq, first);
-  const next = P.queue[i + 1]; if (next) applePreview(next).catch(() => {}); // get the next one ready
+  const next = P.queue[i + 1]; if (next && next.source !== "audius") applePreview(next).catch(() => {}); // get the next one ready
 }
 function playPreview(s, seq, first) {
   P.mode = "audio";
@@ -2187,6 +2225,7 @@ function playPreview(s, seq, first) {
     if (!u && !refreshed) { refreshed = true; u = await freshPreview(s); if (seq !== P.seq) return; if (urls.includes(u)) u = null; }
     if (!u) { $("pSrc").textContent = "This song's preview isn't available. Use the links to open it."; P.playing = false; paintButtons(); return; }
     a.onerror = () => next(); // this copy wouldn't load: try the next one
+    if (s.source === "audius") $("pSrc").textContent = "Audius stream";
     a.src = u;
     a.play().catch((e) => { if (e.name === "NotAllowedError" && seq === P.seq) $("pSrc").textContent = "30-second preview · press ▶ to play"; });
   };
@@ -2335,12 +2374,21 @@ $("cancelExplain").addEventListener("click", () => {
 });
 
 // Each section has its own copy of the underground control; both show and set the same value.
+function summarizeTune() {
+  const active = activeTune();
+  const labels = TUNE.filter(t => active[t.k]).map(t => active[t.k] > 0 ? t.hi : t.lo);
+  if (Number.isFinite(underMax)) labels.unshift(levelNow().label);
+  for (const el of document.querySelectorAll(".summary")) {
+    el.textContent = labels.join(" · ") || "No preferences set";
+  }
+}
 let setUnderMax = null;
 {
   try { const v = localStorage.getItem("crate.underMax"); if (v && v !== "any") underMax = +v || Infinity; } catch {}
   const save = () => { try { localStorage.setItem("crate.underMax", Number.isFinite(underMax) ? String(underMax) : "any"); } catch {} };
   const sets = [["under", "underNum", "underLabel"], ["under2", "underNum2", "underLabel2"]].filter(([a]) => $(a));
   const show = () => {
+    summarizeTune();
     for (const [sl, num, lab] of sets) {
       $(lab).textContent = levelNow().label;
       $(sl).setAttribute("aria-valuetext", levelNow().label);
@@ -2674,7 +2722,7 @@ async function loadPlaylist(job) {
     } catch (e) { if (isCancel(e)) throw e; missed.push(label); }
   }
   updateStat();
-  if (ids.length < 3) throw new Error(`Only found ${ids.length} of the songs, which isn't enough to learn the playlist's vibe.`);
+  if (ids.length < 3) throw new Error(`Matched ${ids.length} of ${total} tracks. Add at least three distinct songs with available audio.${missed.length ? " Unavailable tracks include " + missed.slice(0, 4).join(", ") + "." : ""}`);
   const allKeys = direct ? direct.map((t) => songKey(fromDeezer(t))) : items.filter((it) => it.title).map((it) => songKey({ title: it.title, artist: it.artist || "" }));
   const allQs = direct ? [] : items.filter((it) => it.q).map((it) => norm(it.q));
   allKeys.push(...resolvedKeys);
@@ -2768,7 +2816,7 @@ function plRow(x, i, state, onPlaylist) {
 }
 function renderPlaylistResults(state) {
   const ol = $("plList"); ol.textContent = "";
-  const sec = $("plResults"); sec.dataset.filled = "1"; sec.classList.remove("hidden");
+  const sec = $("plResults"); sec.dataset.filled = "1"; sec.classList.toggle("hidden", !inView("playlist"));
   const items = playlistSongs(state);
   state.shownSongs = items;
   items.forEach((x, i) => ol.append(plRow(x, i, state, false)));
@@ -2847,7 +2895,7 @@ async function findForPlaylist(state, job) {
 
 async function runPlaylist(more) {
   if (plBusy) return;
-  if (finding) return plStatus("A song search is running above. Wait for it to finish (or cancel it) first.", true);
+  if (finding) return plStatus("A song search is running in Discover. Wait for it to finish (or cancel it) first.", true);
   const job = (plJob = { cancelled: false });
   plBusy = true; statusTarget = "plStatus";
   startProgress("plStatus", more ? "newlist" : "playlist");
@@ -2855,7 +2903,6 @@ async function runPlaylist(more) {
   $("plCancel").classList.remove("hidden"); $("plFind").disabled = true; $("plMore").disabled = true;
   try {
     if (!more && plTab === "link" && !(playlist && playlist.key === plInputKey())) checkPlaylistLink($("plLink").value);
-    await warmUp();
     if (more) {
       const st = plState;
       st.groups.forEach((g) => st.skip.add(g.key));
@@ -2905,7 +2952,7 @@ $("plCopy").addEventListener("click", async () => {
   setTimeout(() => ($("plCopy").textContent = "Copy list"), 1800);
 });
 if (playlist?.name) plStatus(`Last playlist: "${playlist.name}" (${playlist.ids.length} songs). Load it again or bring in a new one.`);
-try { const v = localStorage.getItem("crate.view"); if (v === "playlist" || v === "radar") document.querySelector(`[data-view="${v}"]`).click(); } catch {}
+try { const v = localStorage.getItem("crate.view"); if (v === "playlist" || v === "radar" || v === "library") document.querySelector(`[data-view="${v}"]`).click(); } catch {}
 
 
 /* ---------- feedback: tell Crate what was off, tick what you liked, then get a new list or more of the same ---------- */
@@ -3187,7 +3234,7 @@ async function runDeepCuts() {
   statusTarget = "deepStatus";
   startProgress("deepStatus", "deep");
   $("deepBox").classList.remove("hidden"); $("deepList").textContent = "";
-  $("deepBox").scrollIntoView({ behavior: "smooth", block: "start" });
+  $("deepBox").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   try {
     await warmUp();
     const scorer = st.scorer, mine = myArtists(), lib = songsByArtist();
@@ -3239,6 +3286,12 @@ $("deepBtn").addEventListener("click", runDeepCuts);
 
 /* ---------- new-release radar: recent music from artists you liked ---------- */
 let radarBusy = false;
+let radarCancelled = false;
+$("stopRadar").onclick = () => {
+  radarCancelled = true;
+  $("stopRadar").disabled = true;
+  $("radarStatus").textContent = "Finishing the current requests…";
+};
 async function runRadar() {
   if (radarBusy) return;
   const say = (m, err) => { $("radarStatus").textContent = m; $("radarStatus").classList.toggle("err", !!err); progressFrom("radarStatus", m); };
@@ -3247,6 +3300,7 @@ async function runRadar() {
   for (const [k, n] of Object.entries(taste.liked)) names.set(k, { name: n, why: "liked" });
   for (const g of [...(lastSearch?.state?.groups || []), ...(plState?.groups || [])]) if (!names.has(g.key)) names.set(g.key, { name: g.name, why: "results" });
   if (!names.size) return say("Like (👍) some songs in your results first, or run a search, so Crate knows whose new music to check.", true);
+  radarCancelled = false; $("stopRadar").disabled = false; $("stopRadar").classList.remove("hidden");
   radarBusy = true; $("radarBtn").disabled = true; $("radarList").textContent = "";
   startProgress("radarStatus", "radar");
   const cutoff = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
@@ -3256,6 +3310,7 @@ async function runRadar() {
     // A few artists at a time; Deezer lists each artist's releases with their dates.
     const one = async ([k, v]) => {
       const a = await deezerArtist(v.name);
+      if (radarCancelled) return;
       if (a.exact) {
         try {
           const d = await jsonp(`https://api.deezer.com/artist/${a.exact.id}/albums?limit=25&output=jsonp`);
@@ -3265,7 +3320,10 @@ async function runRadar() {
       done++;
       say(`Checking ${v.name} for new releases (${done} of ${list.length})…`);
     };
-    for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(one));
+    for (let i = 0; i < list.length; i += 4) {
+      await Promise.all(list.slice(i, i + 4).map(one));
+      if (radarCancelled) return;
+    }
     found.sort((a, b) => b.al.release_date.localeCompare(a.al.release_date));
     const keep = found.slice(0, 30);
     // A song from each release to play right away.
@@ -3275,6 +3333,7 @@ async function runRadar() {
         r.s = t ? { ...fromDeezer({ ...t, album: { title: r.al.title, cover_medium: r.al.cover_medium } }), artist: r.artist } : null;
       } catch {}
     }));
+    if (radarCancelled) return;
     const ol = $("radarList");
     keep.filter((r) => r.s).forEach((r, i) => {
       const type = { album: "Album", single: "Single", ep: "EP", compile: "Compilation" }[r.al.record_type] || "Release";
@@ -3286,7 +3345,7 @@ async function runRadar() {
     endProgress(true);
     say(keep.length ? `${keep.length} new release${keep.length === 1 ? "" : "s"} from the last four months. ▶ plays a song from each.` : `Nothing new in the last four months from these ${list.length} artists. Like more songs to widen the radar.`);
   } catch (e) { say(e.message, true); }
-  finally { radarBusy = false; $("radarBtn").disabled = false; endProgress(false); }
+  finally { $("stopRadar").classList.add("hidden"); if (radarCancelled) say("Release check cancelled."); radarBusy = false; $("radarBtn").disabled = false; endProgress(false); }
 }
 $("radarBtn").addEventListener("click", runRadar);
 
@@ -3353,7 +3412,7 @@ async function openFlow(kind) {
   const ctl = document.createElement("div"); ctl.className = "flowctl";
   const ol = document.createElement("ol"); ol.className = "pllist";
   box.append(h, hint, ctl, ol);
-  box.scrollIntoView({ behavior: "smooth", block: "start" });
+  box.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   ol.textContent = "Working out the order…";
   try { await getTraitVecs(); } catch {}
   await fillBpm(list);
@@ -3399,5 +3458,119 @@ document.querySelectorAll("[data-flow]").forEach((b) => b.addEventListener("clic
   }
   updateStat();
   renderTaste();
-  setTimeout(warmUp, 500);
+
 })();
+
+$("toLibrary").onclick = () => {
+  document.querySelector("[data-view=library]").click();
+  $("artists").focus();
+};
+document.addEventListener("error", e => {
+  const image = e.target;
+  if (image instanceof HTMLImageElement && image.isConnected && !image.src.endsWith("/fallback.svg")) {
+    image.src = "fallback.svg";
+  }
+}, true);
+// Keep repeated suggestions local for one minute. Empty responses can be retried.
+const recentQueries = new Map();
+async function cachedSuggestions(raw, partial) {
+  const key = raw.toLowerCase();
+  const hit = recentQueries.get(key);
+  if (hit && Date.now() - hit.time < 60000) return hit.items;
+  const items = await searchSongs(raw, 8, partial);
+  if (items.length) {
+    recentQueries.set(key, { time: Date.now(), items });
+    if (recentQueries.size > 32) recentQueries.delete(recentQueries.keys().next().value);
+  }
+  return items;
+}
+
+new MutationObserver(() => {
+  const open = !$("suggest").classList.contains("hidden");
+  $("libSearch").setAttribute("aria-expanded", String(open));
+  if (!open) $("libSearch").removeAttribute("aria-activedescendant");
+}).observe($("suggest"), { attributes: true, attributeFilter: ["class"] });
+
+$("help").onclick = () => $("guide").showModal();
+document.querySelector(".brand").onclick = e => {
+  e.preventDefault();
+  document.querySelector("[data-view=search]").click();
+  window.scrollTo(0, 0);
+};
+for (const group of document.querySelectorAll('[role="tablist"]')) {
+  const tabs = [...group.querySelectorAll('[role="tab"]')];
+  group.addEventListener("keydown", e => {
+    const i = tabs.indexOf(e.target);
+    if (i < 0) return;
+    const n = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (n == null) return;
+    e.preventDefault();
+    const next = tabs[(n + tabs.length) % tabs.length];
+    next.focus(); next.click();
+  });
+}
+
+$("volume").oninput = e => { audioEl().volume = Number(e.target.value); };
+function markCurrent() {
+  $("upNext").querySelectorAll("li button").forEach((b,i) => b.setAttribute("aria-current", String(i === P.i)));
+}
+$("queueBtn").onclick = () => {
+  const list = $("upNext").querySelector("ol");
+  list.replaceChildren();
+  P.queue.forEach((song, i) => {
+    const item = document.createElement("li");
+    const b = document.createElement("button");
+    b.textContent = song.title + " — " + song.artist;
+    b.onclick = () => { $("upNext").close(); unlockAudio(); playAt(i); };
+    item.append(b); list.append(item);
+  });
+  markCurrent();
+  $("upNext").showModal();
+};
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--playerH", $("player").offsetHeight + "px");
+}).observe($("player"));
+
+// Decorative icons are local so navigation never depends on an icon service.
+const icons = {
+  "[data-view=search]": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M16 8l-2.5 5.5L8 16l2.5-5.5Z",
+  "[data-view=playlist]": "M3 5h14M3 10h10M3 15h6M19 18V9l3 1M19 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  "[data-view=library]": "M4 4v16M9 4v16M14 5l5 15",
+  "[data-view=radar]": "M9 9a4 4 0 0 0 0 6m6-6a4 4 0 0 1 0 6M6 5a9 9 0 0 0 0 14M18 5a9 9 0 0 1 0 14M12 12h.1",
+  "#help": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4.5 2.6Q12 12.3 12 14M12 17h.1",
+  "[data-tab=lib]": "M9 17V5l11-2v12M9 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  "[data-tab=file]": "M4 15v5h16v-5M12 15V3m-5 5 5-5 5 5",
+  "[data-tab=text]": "M4 5h16M4 10h12M4 15h16M4 20h8",
+  ".searchfield": "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+  ".settings summary": "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  "#find,#plFind": "M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4"
+};
+const field = document.createElement("div");
+field.className = "searchfield";
+$("libSearch").before(field);
+field.append($("libSearch"));
+for (const [selector,path] of Object.entries(icons)) {
+  for (const target of document.querySelectorAll(selector)) {
+    target.insertAdjacentHTML("afterbegin", `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`);
+  }
+}
+
+let collectionLimit = 20;
+function renderCollection() {
+  const query = $("filterLibrary").value.trim().toLowerCase();
+  const filtered = [...songs.values()].filter(s => `${s.title} ${s.artist}`.toLowerCase().includes(query));
+  const list = $("savedList");
+  list.replaceChildren();
+  for (const [i,s] of filtered.slice(0, collectionLimit).entries()) {
+    const row = miniRow(s, i, s.artist);
+    if (!s.previewUrl && !s.applePreview) row.querySelector(".play").remove();
+    row.querySelector(".thumbs").remove();
+    list.append(row);
+  }
+  if (!filtered.length) list.textContent = songs.size ? "No matching songs." : "Add an artist or upload music to start your library.";
+  $("showSaved").hidden = filtered.length <= collectionLimit;
+  paintButtons();
+}
+$("collection").ontoggle = () => { if ($("collection").open) renderCollection(); };
+$("filterLibrary").oninput = () => { collectionLimit = 20; renderCollection(); };
+$("showSaved").onclick = () => { collectionLimit += 20; renderCollection(); };

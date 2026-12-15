@@ -1,0 +1,172 @@
+"""Run python tests/browser.py with Playwright and Chromium installed."""
+
+import io
+import json
+import shutil
+import wave
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+# Route to repository files and an offline, silent audio sample.
+root = Path(__file__).resolve().parents[1]
+audio = io.BytesIO()
+with wave.open(audio, "wb") as out:
+    out.setparams((1, 2, 8000, 0, "NONE", "NONE"))
+    out.writeframes(bytes(160000))
+
+with sync_playwright() as pw:
+    b = pw.chromium.launch(executable_path=shutil.which("chromium"))
+    p = b.new_page()
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.set_default_timeout(10000)
+
+    def router(r):
+        u = r.request.url
+        if "app.js?" in u:
+            return r.fulfill(
+                content_type="application/javascript",
+                body=(root / "app.js").read_text()
+                + """\nwindow.test={loadPlaylist,parsePlaylist,activeTune,importData,flowOrder,pickArtists,renderResults, P,songs,updateStat,listenTo,checkPlaylistLink,renderPlaylistSummary};""",
+            )
+        if u.startswith("https://media.example/"):
+            return r.fulfill(content_type="audio/wav", body=audio.getvalue())
+        if u.startswith("http://localhost:3000/"):
+            name = u.split("?")[0].split("/")[-1] or "index.html"
+            if (root / name).is_file():
+                return r.fulfill(path=str(root / name))
+        r.abort()
+
+    p.route("**/*", router)
+    p.goto("http://localhost:3000/")
+    p.wait_for_function("!!window.test")
+    assert not errors, errors
+    for w in [320, 390, 768, 1280]:
+        p.set_viewport_size({"width": w, "height": 844})
+        for name in ["search", "playlist", "radar", "library"]:
+            p.click("[data-view=" + name + "]")
+            if name in ["search", "playlist"]:
+                p.click(".settings:visible summary")
+                boxes = [
+                    x.bounding_box()
+                    for x in p.locator(".tune input[type=range]:visible").all()
+                ]
+                assert (
+                    len(boxes) == 5
+                    and len({(x["x"], x["width"], x["height"]) for x in boxes}) == 1
+                )
+            assert p.evaluate("document.body.scrollWidth <= innerWidth"), (w, name)
+            if name in ["search", "playlist"]:
+                p.click(".settings:visible summary")
+    print("4 widths, 4 sections OK")
+    p.click("[data-view=search]")
+    p.click(".settings:visible summary")
+    p.fill("#underNum", "12k")
+    p.evaluate("""()=>{
+ const ranges=[...document.querySelectorAll('#tuneS .axis + input')];
+ const boxes=[...document.querySelectorAll('#tuneS input[type=checkbox]')];
+ for(const n of [-100,0,100]){
+ for(const i of ranges){i.value=n;i.dispatchEvent(new Event('input'))}
+ for(let m=0;m<16;m++){
+ boxes.forEach((b,j)=>{if(b.checked!==Boolean(m&(1<<j))) b.click()})
+ const t=test.activeTune()
+ ranges.forEach((i,j)=>{if(t[i.dataset.k] !== (boxes[j].checked?0:n/50))throw Error('ranking')})
+ }}
+ }""")
+    p.reload()
+    assert (
+        p.locator("#tuneP input:disabled").count() == 4
+        and p.input_value("#underNum2") == "12,000"
+    )
+    if not p.locator(".settings:visible").evaluate("el=>el.open"):
+        p.click(".settings:visible summary")
+    p.click("#tuneS .thead button")
+    assert (
+        p.input_value("#under") == "0"
+        and not p.locator("#tuneS input:disabled").count()
+    )
+    print("48 slider states, persistence, reset passed")
+    p.click("#help")
+    p.keyboard.press("Escape")
+    p.focus("[data-tab=lib]")
+    p.keyboard.press("ArrowRight")
+    assert p.locator("#fileDrop").is_visible()
+    p.click("[data-tab=file]")
+    p.set_input_files(
+        "#seedFile",
+        {"name": "demo.wav", "mimeType": "audio/wav", "buffer": audio.getvalue()},
+    )
+    assert "demo.wav" in p.inner_text("#fileName")
+    p.click("[data-tab=lib]")
+    p.fill("#libSearch", "test")
+    p.get_by_text("No songs found.", exact=False).wait_for()
+    assert "No songs" in p.inner_text("#suggest")
+    p.fill("#libSearch", "")
+    for file, data in [
+        ("t.csv", "Track Name,Artist Name(s)\nOne,Singer"),
+        ("t.m3u", "#EXTM3U\n#EXTINF:3,Singer - One"),
+        ("t.txt", "One - Singer"),
+        (
+            "t.xml",
+            "<plist><dict><dict><dict><key>Name</key><string>One</string><key>Artist</key><string>Singer</string></dict></dict></dict></plist>",
+        ),
+    ]:
+        assert (
+            p.evaluate(
+                "([file,text])=>test.parsePlaylist(text,file).items.length",
+                [file, data],
+            )
+            == 1
+        )
+    print("audio selection, failure, parsers passed")
+    print(
+        p.evaluate("""async()=>{
+ const data={songs:Array.from({length:12},(_,i)=>({id:'au:'+i,source:'audius',title:'Track '+i,artist:'Artist '+i,previewUrl:'https://media.example/'+i,discovered:true,emb:btoa(String.fromCharCode(...new Uint8Array(new Float32Array([i/12,1-i/12]).buffer)))}))};
+ await test.importData(data);test.updateStat();
+ const ranked=await test.pickArtists(new Float32Array([1,0]),new Set(),new Set());test.renderResults(ranked);return ranked.groups.length;
+ }""")
+    )
+    assert p.locator(".acard").count() == 10
+    p.locator(".acard .play").first.click()
+    p.wait_for_function("test.P.el.currentTime>0")
+    p.click("#pPlay")
+    p.click("#queueBtn")
+    assert p.locator("#upNext li").count() == 10
+    p.locator("#upNext li button").nth(1).click()
+    assert p.evaluate("test.P.i") == 1
+    p.click("[data-view=library]")
+    assert p.locator("#player").is_visible()
+    p.click("#collection summary")
+    p.fill("#filterLibrary", "Track 11")
+    assert p.locator("#savedList li").count() == 1
+    p.click("#pClose")
+    p.click("[data-view=search]")
+    p.locator("#resultList .thumbs button").first.click()
+    assert p.evaluate('JSON.parse(localStorage["crate.taste"]).likes.length') == 1
+    p.click("[data-view=playlist]")
+    p.click("[data-pltab=file]")
+    p.set_input_files(
+        "#plFile",
+        {
+            "name": "tracks.csv",
+            "mimeType": "text/csv",
+            "buffer": b"Track Name,Artist Name(s)\nTrack 0,Artist 0\nTrack 1,Artist 1\nTrack 2,Artist 2",
+        },
+    )
+    assert p.evaluate("async()=> (await test.loadPlaylist({})).ids.length") == 3
+    assert p.evaluate(
+        '["up","down","smooth"].every(arc=>new Set(test.flowOrder([...test.songs.values()],arc)).size===12)'
+    )
+    p.click("[data-view=radar]")
+    p.click("#radarBtn")
+    p.wait_for_function('!document.querySelector("#radarBtn").disabled')
+    p.click("[data-view=library]")
+    print("feedback, CSV matching, sequencing and radar offline completed")
+    with p.expect_download() as info:
+        p.click("#exportLib")
+    assert len(json.loads(info.value.path().read_text())["songs"]) == 12
+    p.reload()
+    p.wait_for_function("test.songs.size===12")
+    print("ranking, playback, queue, navigation, export and IndexedDB passed", errors)
+    assert not errors

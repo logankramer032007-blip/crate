@@ -4,10 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Crate</title>
+<link rel="icon" href="fallback.svg">
 <meta name="description" content="Find songs that sound like the songs you love. Crate listens to the music itself, right in your browser.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
+<style>@layer legacy {
 :root{color-scheme:dark;--bg:#120f1c;--panel:#1c1829;--line:#2f2a42;--ink:#efecf7;--mute:#a49fba;--acc:#c9b6ff;--hot:#ff7d8e;--ok:#8fe0b6}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
@@ -24,25 +23,37 @@ input[type=text],input[type=search],input[type=url],textarea,select{width:100%;b
 .hidden{display:none!important}
 label{display:block;font-weight:600;margin:0 0 6px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style>
+}</style>
+<link rel="stylesheet" href="design.css">
 </head>
 <body>
 
-<style>
+<style>@layer legacy {
 header{padding:40px 0 20px}
 header h1{font-size:clamp(40px,8vw,56px);color:var(--acc)}
 header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 #modelBar{margin-top:14px;font-size:14px;color:var(--mute)}
 #modelBar .track{height:6px;background:var(--line);border-radius:6px;margin-top:6px;overflow:hidden;max-width:420px}
 #modelBar .fill{height:100%;width:0;background:var(--acc)}
-</style>
-<header class="wrap">
-  <h1>Crate</h1>
-  <p>Find songs that sound like the songs you love. Crate listens to the music itself, right here in your browser, and compares it to every song in your library.</p>
-  <div id="modelBar" class="hidden"><span id="modelText"></span><div class="track"><div class="fill" id="modelFill"></div></div></div>
-</header>
+}</style>
+<header><div class="top">
+<a class="brand" href="./" aria-label="Crate home"><svg width="38" height="36" viewBox="0 0 38 36" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-width="4" d="M4 15V9h30v6M9 6V3h20v3"/><path fill="currentColor" d="M1 16h36l-3 18H4z"/><rect x="12" y="20" width="14" height="4" rx="2" fill="#111116"/></svg>Crate</a><nav class="views" role="tablist" aria-label="Sections">
+  <button role="tab" aria-selected="true" data-view="search">Discover</button>
+  <button role="tab" aria-selected="false" data-view="playlist">Playlists</button>
+  <button role="tab" aria-selected="false" data-view="radar">New releases</button>
+<button role="tab" aria-selected="false" data-view="library">Library</button></nav>
+<button id="help" aria-label="How Crate works">How it works</button>
+</div></header>
+<dialog id="guide"><form method="dialog"><button aria-label="Close help">✕</button></form>
+<h2>How Crate works</h2>
+<h3>1. Start with music you love</h3><p>Choose up to five songs to blend their sound, upload audio or describe a mood. Type “audius: house” to search Audius alone.</p>
+<h3>2. Choose what matters</h3><p>Set an artist size using Deezer fan counts. Adjust the other sliders to influence ranking, or check No preference to ignore a slider.</p>
+<h3>3. Listen and refine</h3><p>Explore up to ten artists, preview songs and rate your picks. Add feedback to guide the next list. Manage your saved taste in Library.</p>
+<h3>On this device</h3><p>Crate analyzes audio locally. First use can download hundreds of megabytes of AI files. Explanations may need another 500 MB. Searches and playlist links use external music services. Your library and preferences stay in this browser.</p></dialog>
+<div class="wrap"><div class="hidden" role="status" id="modelBar" ><span id="modelText"></span><div class="track"><div class="fill" id="modelFill"></div></div></div>
+</div>
 
-<style>
+<style>@layer legacy {
 .tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .tabs button[aria-selected=true]{border-color:var(--acc);color:var(--acc)}
 .row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
@@ -123,41 +134,41 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .findrow #find{flex:1}
 #cancelFind,#cancelExplain{border-color:var(--hot);color:var(--hot)}
 .err{color:var(--hot)!important}
-</style>
+}</style>
 <main class="wrap">
-<nav class="views" role="tablist" aria-label="Sections">
-  <button role="tab" aria-selected="true" data-view="search">Find by song</button>
-  <button role="tab" aria-selected="false" data-view="playlist">Build on a playlist</button>
-  <button role="tab" aria-selected="false" data-view="radar">New releases</button>
-</nav>
+<div class="hero" data-viewpanel="search">
+<div class="copy"><h1>Find your <em>sound.</em></h1><p>Start with a song you love. Discover new artists who share its sound.</p></div>
+<div class="artwork" aria-hidden="true"><div class="disc"></div><img src="sleeve.webp" alt="" width="200" height="200"><i>✦</i><i>✦</i></div>
+</div>
+
 <section class="box" aria-label="Find songs" data-viewpanel="search">
-  <h2 style="font-size:24px;margin-bottom:14px">Find songs that sound like…</h2>
   <div class="tabs" role="tablist">
-    <button role="tab" aria-selected="true" data-tab="lib">A song</button>
-    <button role="tab" aria-selected="false" data-tab="file">A song file</button>
-    <button role="tab" aria-selected="false" data-tab="text">A description</button>
+    <button role="tab" aria-selected="true" data-tab="lib">Song</button>
+    <button role="tab" aria-selected="false" data-tab="file">Upload audio</button>
+    <button role="tab" aria-selected="false" data-tab="text">Description</button>
   </div>
 
   <div data-panel="lib">
-    <label for="libSearch">Songs you love <span class="hint">pick up to 5 from the list as you type. Type “audius: house” to search Audius only.</span></label>
-    <input type="search" id="libSearch" placeholder="e.g. Smells Like Teen Spirit Nirvana" autocomplete="off">
+    <label for="libSearch">Search for a song <span class="hint">Choose up to 5 songs</span></label>
+    <input type="search" id="libSearch" role="combobox" aria-autocomplete="list" aria-controls="suggest" aria-expanded="false" placeholder="Search by song title or artist…" autocomplete="off">
     <ul id="suggest" class="hidden" role="listbox"></ul>
-    <div id="picked"></div>
+    <div id="picked" data-queue></div><button id="stopPick" class="hidden">Cancel analysis</button>
   </div>
 
   <div data-panel="file" class="hidden">
     <div class="drop" id="fileDrop">Drop a song file here, or <label for="seedFile" style="display:inline;color:var(--acc);cursor:pointer;text-decoration:underline">choose one</label>
-      <input type="file" id="seedFile" accept="audio/*" class="hidden">
+      <input type="file" id="seedFile" accept="audio/*" class="accessible">
       <div id="fileName" class="hint" style="margin-top:6px"></div>
     </div>
   </div>
 
-  <div data-panel="text" class="hidden">
+  <div data-panel="text" class="hidden"><p class="hint">Descriptions search your saved music. <button class="linkish" id="toLibrary">Add music in Library</button></p>
     <label for="desc">Describe the sound</label>
     <input type="text" id="desc" placeholder="e.g. whispery female vocals, sparse reverb-soaked keys, late at night">
   </div>
 
   <div id="breakdowns" class="hidden" aria-live="polite"></div>
+  <details class="settings"><summary>Tune your search <span class="summary"></span></summary>
   <div id="tuneS" class="tune" data-kind="search">
     <div class="under">
       <label for="under">How underground? <span id="underLabel" class="hint"></span></label>
@@ -166,18 +177,18 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
       <div class="underexact"><label for="underNum">Or type a fan limit:</label> <input type="text" id="underNum" inputmode="numeric" placeholder="e.g. 25000"></div>
     </div>
   </div>
-  <div class="opts">
-    <span>You'll get the 10 closest-matching artists new to you, each with their songs ranked by how much you're likely to like them. Artist sizes come from Deezer fan counts.</span>
-  </div>
+
+  </details>
   <div class="findrow">
     <button class="main" id="find">Find similar songs</button>
     <button id="cancelFind" class="hidden">Cancel</button>
   </div>
+  <p class="note">Your device analyzes the audio. The first audio model download is about 78 MB.</p>
   <p id="findStatus" role="status"></p>
   <div class="pbar hidden" id="findStatusBar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
 </section>
 
-<style>
+<style>@layer legacy {
 #results h2{font-size:26px;margin:0}
 .acard{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
 .ahead{display:flex;gap:14px;align-items:flex-start}
@@ -205,7 +216,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .links a{color:var(--mute)}
 .links a.first{color:var(--acc);font-weight:600}
 .play{flex:none;width:44px;padding:0;font-size:16px}
-</style>
+}</style>
 <section id="results" class="hidden" data-viewpanel="search">
   <div class="rhead">
     <h2>Artists for you</h2>
@@ -247,14 +258,14 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
 </section>
 
-<style>
+<style>@layer legacy {
 #library h2{font-size:24px;margin-bottom:6px}
 .stat{font-size:15px;color:var(--mute);margin:0 0 16px}
 #addLog{font-size:14px;color:var(--mute);margin:10px 0 0;max-height:160px;overflow:auto;white-space:pre-line}
 .libtools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .sep{border:0;border-top:1px solid var(--line);margin:20px 0}
 .foot{color:var(--mute);font-size:13px;margin:6px 0 40px}
-</style>
+}</style>
 <section class="box hidden" id="plBox" data-viewpanel="playlist" aria-label="Build on a playlist">
   <h2 style="font-size:24px;margin-bottom:6px">Songs to add to your playlist</h2>
   <p class="hint" style="margin:0 0 14px">Bring in a playlist. Crate listens to it, works out its vibe, and finds songs from artists who aren't on it yet that would fit right in.</p>
@@ -294,6 +305,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <textarea id="plPaste" rows="6" placeholder="Crazy On You - Heart&#10;Dreams - Fleetwood Mac&#10;https://open.spotify.com/track/…"></textarea>
     <p id="plPasteInfo" class="hint" role="status" style="margin:6px 0 0"></p>
   </div>
+  <details class="settings"><summary>Tune your search <span class="summary"></span></summary>
   <div id="tuneP" class="tune" data-kind="playlist">
     <div class="under">
       <label for="under2">How underground? <span id="underLabel2" class="hint"></span></label>
@@ -302,6 +314,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
       <div class="underexact"><label for="underNum2">Or type a fan limit:</label> <input type="text" id="underNum2" inputmode="numeric" placeholder="e.g. 25000"></div>
     </div>
   </div>
+  </details>
   <div class="findrow">
     <button class="main" id="plFind">Find songs for this playlist</button>
     <button id="plCancel" class="hidden">Cancel</button>
@@ -345,7 +358,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
 </section>
 
-<style>
+<style>@layer legacy {
 .pllist{list-style:none;margin:0;padding:0}
 .tune{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:20px 0 16px}
 .tune .thead{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -364,20 +377,21 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .flowctl button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
 .taste{margin:-6px 0 16px;font-size:14px;color:var(--mute)}
 .taste button{min-height:32px;font-size:13px;padding:0 10px;margin-left:8px}
-</style>
+}</style>
 <section class="box hidden" id="radarBox" data-viewpanel="radar" aria-label="New releases">
   <h2>New releases you'd like</h2>
   <p class="hint">New songs and albums from the last four months by artists you liked (thumbs up or ticked), plus the artists in your latest results.</p>
-  <div class="findrow"><button class="main" id="radarBtn">Check for new releases</button></div>
+  <div class="findrow"><button class="main" id="radarBtn">Check for new releases</button><button id="stopRadar" class="hidden">Cancel</button></div>
   <div class="pbar hidden" id="radarStatusBar" role="progressbar" aria-label="Checking new releases" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
   <p class="hint" id="radarStatus" role="status"></p>
   <ol id="radarList" class="pllist" data-queue></ol>
 </section>
 
-<section class="box" id="library">
+<section class="box hidden" id="library" data-viewpanel="library">
   <h2>Your library</h2>
   <p class="stat" id="libStat">No songs yet. Add some artists below to get started.</p>
   <div id="tasteBox" class="taste"></div>
+  <details id="collection"><summary>Browse saved songs</summary><label for="filterLibrary">Filter by title or artist</label><input id="filterLibrary" type="search"><ol id="savedList" data-queue class="pllist"></ol><button id="showSaved">Show more songs</button></details>
 
   <label for="artists">Add artists <span class="hint">one per line; Crate listens to a 30-second preview of each of their songs</span></label>
   <textarea id="artists" rows="4" placeholder="anjeli&#10;Clara La San&#10;American Football&#10;Pinegrove"></textarea>
@@ -398,12 +412,12 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <input type="file" id="importLib" accept=".json,application/json" class="hidden" aria-label="Import library file">
     <button id="clearLib">Clear library</button>
   </div>
-  <p class="hint" style="margin:12px 0 0">Your library is saved in this browser. To give every visitor the same library, download the library file and put it next to this page as <b>library.json</b>.</p>
+  <p class="hint" style="margin:12px 0 0">Your library is saved in this browser. Export a backup before clearing your browser data.</p>
 </section>
 <p class="foot wrap" style="padding:0">Song search and previews come from Apple Music, Deezer, and Audius. Spotify and SoundCloud links open a search for the song.</p>
 </main>
 
-<style>
+<style>@layer legacy {
 .pbar{position:relative;height:22px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden;margin:10px 0 0}
 .pbar i{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,#8d74e6,var(--acc));border-radius:999px;transition:width .4s ease}
 .pbar b{position:relative;display:block;text-align:center;font-size:12px;line-height:20px;font-weight:600;color:var(--ink);mix-blend-mode:difference}
@@ -424,7 +438,7 @@ body.hasplayer{padding-bottom:150px}
 .pseek{grid-area:seek;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
 .pseek input{flex:1;accent-color:var(--acc);height:28px}
 @media (max-width:560px){.pcover{width:72px;height:72px}body.hasplayer{padding-bottom:140px}}
-</style>
+}</style>
 <div id="player" class="player hidden" role="region" aria-label="Music player">
   <div class="pcover"><img id="pArt" alt=""></div>
   <div class="pinfo"><div class="pt" id="pTitle"></div><div class="pa" id="pArtist"></div><div class="psrc" id="pSrc"></div></div>
@@ -434,8 +448,11 @@ body.hasplayer{padding-bottom:150px}
     <button id="pPlay" class="pplay" aria-label="Play">▶</button>
     <button id="pNext" aria-label="Next song">⏭</button>
   </div>
+  <div class="tools"><button id="queueBtn" aria-haspopup="dialog">Queue</button><input aria-label="Volume" type="range" min="0" max="1" step=".01" value="1" id="volume"></div>
   <div class="pseek"><span id="pCur">0:00</span><input type="range" id="pSeek" min="0" max="1000" step="1" value="0" aria-label="Position in the song"><span id="pDur">0:00</span></div>
 </div>
-<script type="module" src="app.js?v=51"></script>
+<dialog id="upNext"><form method="dialog"><button aria-label="Close queue">✕</button></form><h2>Play queue</h2><ol></ol></dialog>
+
+<script type="module" src="app.js?v=52"></script>
 </body>
 </html>
