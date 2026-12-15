@@ -114,7 +114,6 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .opts label{display:inline-flex;gap:8px;align-items:center;font-weight:400;margin:0}
 .opts select{width:auto}
 #findStatus{color:var(--mute);margin:12px 0 0;min-height:1.4em}
-.under{margin-top:16px}
 .under input,.tune input[type=range]{width:100%;accent-color:var(--acc);height:44px;margin:0}
 .underexact{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
 .underexact label{margin:0;font-weight:400}
@@ -159,13 +158,14 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
 
   <div id="breakdowns" class="hidden" aria-live="polite"></div>
-  <div class="under">
-    <label for="under">How underground? <span id="underLabel" class="hint"></span></label>
-    <input type="range" id="under" min="0" max="1000" step="1" value="0" aria-describedby="underLabel">
-    <div class="ends"><span>Any size</span><span>Deep underground</span></div>
-    <div class="underexact"><label for="underNum">Or type a fan limit:</label> <input type="text" id="underNum" inputmode="numeric" placeholder="e.g. 25000"></div>
+  <div id="tuneS" class="tune" data-kind="search">
+    <div class="under">
+      <label for="under">How underground? <span id="underLabel" class="hint"></span></label>
+      <input type="range" id="under" min="0" max="1000" step="1" value="0" aria-describedby="underLabel">
+      <div class="ends"><span>Any size</span><span>Deep underground</span></div>
+      <div class="underexact"><label for="underNum">Or type a fan limit:</label> <input type="text" id="underNum" inputmode="numeric" placeholder="e.g. 25000"></div>
+    </div>
   </div>
-  <div id="tuneS" class="tune" data-kind="search"></div>
   <div class="opts">
     <span>You'll get the 10 closest-matching artists new to you, each with their songs ranked by how much you're likely to like them. Artist sizes come from Deezer fan counts.</span>
   </div>
@@ -294,13 +294,14 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <textarea id="plPaste" rows="6" placeholder="Crazy On You - Heart&#10;Dreams - Fleetwood Mac&#10;https://open.spotify.com/track/…"></textarea>
     <p id="plPasteInfo" class="hint" role="status" style="margin:6px 0 0"></p>
   </div>
-  <div class="under">
-    <label for="under2">How underground? <span id="underLabel2" class="hint"></span></label>
-    <input type="range" id="under2" min="0" max="1000" step="1" value="0" aria-describedby="underLabel2">
-    <div class="ends"><span>Any size</span><span>Deep underground</span></div>
-    <div class="underexact"><label for="underNum2">Or type a fan limit:</label> <input type="text" id="underNum2" inputmode="numeric" placeholder="e.g. 25000"></div>
+  <div id="tuneP" class="tune" data-kind="playlist">
+    <div class="under">
+      <label for="under2">How underground? <span id="underLabel2" class="hint"></span></label>
+      <input type="range" id="under2" min="0" max="1000" step="1" value="0" aria-describedby="underLabel2">
+      <div class="ends"><span>Any size</span><span>Deep underground</span></div>
+      <div class="underexact"><label for="underNum2">Or type a fan limit:</label> <input type="text" id="underNum2" inputmode="numeric" placeholder="e.g. 25000"></div>
+    </div>
   </div>
-  <div id="tuneP" class="tune" data-kind="playlist"></div>
   <div class="findrow">
     <button class="main" id="plFind">Find songs for this playlist</button>
     <button id="plCancel" class="hidden">Cancel</button>
@@ -349,7 +350,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .tune{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:20px 0 16px}
 .tune .thead{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:center;gap:10px}
 .tune .thead b{font-family:Syne,Inter,sans-serif;font-size:16px}
-.tune label{margin:0}
+.tune .axis label{margin:0}
 .tune .axis{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .tune .skip{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:400;cursor:pointer;min-height:32px}
 .tune .skip input{accent-color:var(--acc);width:17px;height:17px;margin:0}
@@ -435,6 +436,6 @@ body.hasplayer{padding-bottom:150px}
   </div>
   <div class="pseek"><span id="pCur">0:00</span><input type="range" id="pSeek" min="0" max="1000" step="1" value="0" aria-label="Position in the song"><span id="pDur">0:00</span></div>
 </div>
-<script type="module" src="app.js?v=50"></script>
+<script type="module" src="app.js?v=51"></script>
 </body>
 </html>

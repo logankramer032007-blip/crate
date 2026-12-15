@@ -1244,12 +1244,11 @@ function reRank(state, n) {
 const tuneControls = [];
 function makeTunePanel(el) {
   const kind = el.dataset.kind;
-  el.textContent = "";
   const head = document.createElement("div"); head.className = "thead";
   const h = document.createElement("b"); h.textContent = "Tune your search";
   const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Choose what matters to you. Changes also update existing results.";
   const reset = document.createElement("button"); reset.className = "linkish"; reset.textContent = "Reset";
-  head.append(h, hint, reset); el.append(head);
+  head.append(h, hint, reset); el.prepend(head);
   for (const t of TUNE) {
     const wrap = document.createElement("div");
     const id = `tune-${kind}-${t.k}`;
