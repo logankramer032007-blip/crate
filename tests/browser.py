@@ -62,10 +62,20 @@ with sync_playwright() as pw:
     print("4 widths, 4 sections OK")
     p.click("[data-view=search]")
     p.click(".settings:visible summary")
+    assert p.locator(".tune input:checked").count() == 10
+    assert p.locator(".tune input[type=range]:disabled").count() == 10
+    assert p.is_disabled("#underNum")
+    p.uncheck("#skipUnder")
     p.fill("#underNum", "12k")
+    p.check("#skipUnder")
+    assert p.is_disabled("#underNum2") and "12,000" not in p.inner_text(".summary >> nth=0")
+    p.uncheck("#skipUnder")
+    assert p.input_value("#underNum2") == "12,000"
+    p.uncheck("#tuneS .skip input[aria-label='No preference for Energy']")
+    assert p.locator("#tuneP input[type=range]:enabled").count() == 2
     p.evaluate("""()=>{
- const ranges=[...document.querySelectorAll('#tuneS .axis + input')];
- const boxes=[...document.querySelectorAll('#tuneS input[type=checkbox]')];
+ const ranges=[...document.querySelectorAll('#tuneS input[data-k]')];
+ const boxes=[...document.querySelectorAll('#tuneS input[type=checkbox]:not(#skipUnder)')];
  for(const n of [-100,0,100]){
  for(const i of ranges){i.value=n;i.dispatchEvent(new Event('input'))}
  for(let m=0;m<16;m++){
@@ -84,7 +94,7 @@ with sync_playwright() as pw:
     p.click("#tuneS .thead button")
     assert (
         p.input_value("#under") == "0"
-        and not p.locator("#tuneS input:disabled").count()
+        and p.locator(".tune input[type=range]:disabled").count() == 10
     )
     print("48 slider states, persistence, reset passed")
     p.click("#help")

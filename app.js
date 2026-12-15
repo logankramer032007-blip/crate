@@ -1286,8 +1286,13 @@ const TUNE = [
 for (const t of TUNE) if (t.up) { const ix = (w) => ALL_TRAITS.findIndex((x) => x.w === w); t.ui = t.up.map(ix).filter((i) => i >= 0); t.di = t.down.map(ix).filter((i) => i >= 0); }
 let tuneNow = { energy: 0, mood: 0, polish: 0, era: 0 };
 try { tuneNow = { ...tuneNow, ...(JSON.parse(localStorage.getItem("crate.tune")) || {}) }; } catch {}
-let ignoredAxes = new Set();
-try { ignoredAxes = new Set(JSON.parse(localStorage.getItem("crate.ignoredAxes") || "[]")); } catch {}
+// Start opt-in controls off, retaining earlier slider positions for reactivation.
+const axisKeys = TUNE.map(t => t.k);
+let ignoredAxes = new Set(axisKeys);
+try {
+  const saved = JSON.parse(localStorage.getItem("crate.ignoredAxes.v2"));
+  if (Array.isArray(saved)) ignoredAxes = new Set(saved);
+} catch {}
 function activeTune() {
   return Object.fromEntries(TUNE.map(({ k }) => [k, ignoredAxes.has(k) ? 0 : tuneNow[k]]));
 }
@@ -1337,7 +1342,7 @@ function makeTunePanel(el) {
   const kind = el.dataset.kind;
   const head = document.createElement("div"); head.className = "thead";
 
-  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Artist size applies to new searches. The other sliders also update current results.";
+  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Uncheck “No preference” to use a slider. Artist size applies to your next search.";
   const reset = document.createElement("button"); reset.className = "linkish"; reset.textContent = "Reset";
   head.append(hint, reset); el.prepend(head);
   for (const t of TUNE) {
@@ -1366,7 +1371,7 @@ function makeTunePanel(el) {
   }
   reset.addEventListener("click", () => {
     setUnderMax(Infinity);
-    ignoredAxes.clear();
+    ignoredAxes = new Set(axisKeys);
     for (const t of TUNE) tuneNow[t.k] = 0;
     tuneChanged(kind);
   });
@@ -1384,7 +1389,7 @@ let tuneTimer = null;
 function tuneChanged(kind) {
   try {
     localStorage.setItem("crate.tune", JSON.stringify(tuneNow));
-    localStorage.setItem("crate.ignoredAxes", JSON.stringify([...ignoredAxes]));
+    localStorage.setItem("crate.ignoredAxes.v2", JSON.stringify([...ignoredAxes]));
   } catch {}
   syncTuneControls();
   summarizeTune();
@@ -2385,18 +2390,34 @@ function summarizeTune() {
 let setUnderMax = null;
 {
   try { const v = localStorage.getItem("crate.underMax"); if (v && v !== "any") underMax = +v || Infinity; } catch {}
-  const save = () => { try { localStorage.setItem("crate.underMax", Number.isFinite(underMax) ? String(underMax) : "any"); } catch {} };
-  const sets = [["under", "underNum", "underLabel"], ["under2", "underNum2", "underLabel2"]].filter(([a]) => $(a));
+  let savedLimit = underMax;
+  let skipped = true;
+  try { skipped = localStorage.getItem("crate.skipUnder") !== "false"; } catch {}
+  if (skipped) underMax = Infinity;
+  const save = () => {
+    if (!skipped) savedLimit = underMax;
+    try {
+      localStorage.setItem("crate.skipUnder", String(skipped));
+      localStorage.setItem("crate.underMax", Number.isFinite(savedLimit) ? String(savedLimit) : "any");
+    } catch {}
+  };
+  const sets = [["under", "underNum", "underLabel", "skipUnder"], ["under2", "underNum2", "underLabel2", "skipUnder2"]];
   const show = () => {
     summarizeTune();
-    for (const [sl, num, lab] of sets) {
-      $(lab).textContent = levelNow().label;
+    for (const [sl, num, lab, skip] of sets) {
+      $(skip).checked = $(sl).disabled = $(num).disabled = skipped;
+      $(lab).textContent = skipped ? "Off" : levelNow().label;
       $(sl).setAttribute("aria-valuetext", levelNow().label);
       if (document.activeElement !== $(sl)) $(sl).value = String(fansToSlider(underMax));
       if (document.activeElement !== $(num)) $(num).value = Number.isFinite(underMax) ? underMax.toLocaleString() : "";
     }
   };
-  for (const [sl, num] of sets) {
+  for (const [sl, num, , skip] of sets) {
+    $(skip).addEventListener("change", () => {
+      skipped = $(skip).checked;
+      underMax = skipped ? Infinity : savedLimit;
+      save(); show();
+    });
     $(sl).addEventListener("input", () => { underMax = sliderToFans(+$(sl).value); show(); save(); });
     const typed = () => {
       const raw = $(num).value.trim().toLowerCase().replace(/[, ]/g, "");
@@ -2412,7 +2433,11 @@ let setUnderMax = null;
     $(num).addEventListener("input", typed);
     $(num).addEventListener("change", () => { typed(); $(num).blur(); show(); });
   }
-  setUnderMax = (n) => { underMax = n; for (const [sl] of sets) $(sl).value = String(fansToSlider(n)); show(); save(); };
+  setUnderMax = n => {
+    skipped = !Number.isFinite(n);
+    savedLimit = underMax = n;
+    save(); show();
+  };
   show();
 }
 
