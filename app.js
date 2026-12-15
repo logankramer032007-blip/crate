@@ -1302,10 +1302,6 @@ try { tuneNow = { ...tuneNow, ...(JSON.parse(localStorage.getItem("crate.tune"))
 // Start opt-in controls off, retaining earlier slider positions for reactivation.
 const axisKeys = TUNE.map(t => t.k);
 let ignoredAxes = new Set(axisKeys);
-try {
-  const saved = JSON.parse(localStorage.getItem("crate.ignoredAxes.v2"));
-  if (Array.isArray(saved)) ignoredAxes = new Set(saved);
-} catch {}
 function activeTune() {
   return Object.fromEntries(TUNE.map(({ k }) => [k, ignoredAxes.has(k) ? 0 : tuneNow[k]]));
 }
@@ -1365,7 +1361,7 @@ function makeTunePanel(el) {
     const inp = document.createElement("input"); inp.type = "range"; inp.id = id; inp.min = "-100"; inp.max = "100"; inp.step = "1"; inp.dataset.k = t.k;
     const axis = document.createElement("div"); axis.className = "axis";
     const skip = document.createElement("label"); skip.className = "skip";
-    const box = document.createElement("input"); box.type = "checkbox";
+    const box = document.createElement("input"); box.type = "checkbox"; box.defaultChecked = true; box.autocomplete = "off"; inp.disabled = true;
     box.setAttribute("aria-label", `No preference for ${t.label}`);
     skip.append(box, "No preference");
     axis.append(lab, skip);
@@ -1403,7 +1399,6 @@ let tuneTimer = null;
 function tuneChanged(kind) {
   try {
     localStorage.setItem("crate.tune", JSON.stringify(tuneNow));
-    localStorage.setItem("crate.ignoredAxes.v2", JSON.stringify([...ignoredAxes]));
   } catch {}
   syncTuneControls();
   summarizeTune();
@@ -2524,15 +2519,12 @@ function summarizeTune() {
 }
 let setUnderMax = null;
 {
-  try { const v = localStorage.getItem("crate.underMax"); if (v && v !== "any") underMax = +v || Infinity; } catch {}
-  let savedLimit = underMax;
+  let savedLimit = Infinity;
+  try { savedLimit = Number(localStorage.getItem("crate.underMax")) || Infinity; } catch {}
   let skipped = true;
-  try { skipped = localStorage.getItem("crate.skipUnder") !== "false"; } catch {}
-  if (skipped) underMax = Infinity;
   const save = () => {
     if (!skipped) savedLimit = underMax;
     try {
-      localStorage.setItem("crate.skipUnder", String(skipped));
       localStorage.setItem("crate.underMax", Number.isFinite(savedLimit) ? String(savedLimit) : "any");
     } catch {}
   };
@@ -3313,9 +3305,8 @@ async function runFeedback(kind) {
     for (const x of liked) if (tasteOf(x.s) !== "like") tasteMark(x.s, "like");
     fb.ban.forEach(tasteBan);
     tasteNotes(fb.adj);
-    // Artist size from the notes: move the underground setting so it's visible and sticks.
-    if (fb.fanMax !== undefined) setUnderMax(fb.fanMax);
-    const lvl = levelNow();
+    // Feedback applies to this list without opting the user into a slider.
+    const lvl = fb.fanMax === undefined ? levelNow() : levelFor(fb.fanMax);
     st.lvl = lvl;
     // Never repeat what was just shown, or an artist the notes ruled out.
     st.skip = st.skip || new Set();

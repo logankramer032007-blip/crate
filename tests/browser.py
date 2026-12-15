@@ -86,13 +86,22 @@ with sync_playwright() as pw:
  ranges.forEach((i,j)=>{if(t[i.dataset.k] !== (boxes[j].checked?0:n/50))throw Error('ranking')})
  }}
  }""")
+    # Returning users may have old enabled flags and stored nonzero positions.
+    p.evaluate("""()=>{
+      localStorage['crate.ignoredAxes.v2']='[]';
+      localStorage['crate.skipUnder']='false';
+      document.querySelectorAll('#tuneS input:checked').forEach(b=>b.click());
+    }""")
     p.reload()
-    assert (
-        p.locator("#tuneP input:disabled").count() == 4
-        and p.input_value("#underNum2") == "12,000"
-    )
+    assert p.locator(".tune input:checked").count() == 10
+    assert p.locator(".tune input[type=range]:disabled").count() == 10
+    assert p.evaluate("Object.values(test.activeTune()).every(v=>v===0)")
+    assert p.is_disabled("#underNum2")
     if not p.locator(".settings:visible").evaluate("el=>el.open"):
         p.click(".settings:visible summary")
+    p.uncheck("#skipUnder")
+    assert p.input_value("#underNum2") == "12,000"
+    assert p.locator(".tune input[type=range]:enabled").count() == 2
     p.click("#tuneS .thead button")
     assert (
         p.input_value("#under") == "0"
