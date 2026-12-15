@@ -1355,7 +1355,7 @@ function makeTunePanel(el) {
   const kind = el.dataset.kind;
   const head = document.createElement("div"); head.className = "thead";
 
-  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Uncheck “No preference” to use a slider. Artist size applies to your next search.";
+  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Uncheck “No preference” to adjust a slider.";
   const reset = document.createElement("button"); reset.className = "linkish"; reset.textContent = "Reset";
   head.append(hint, reset); el.prepend(head);
   for (const t of TUNE) {
@@ -1393,6 +1393,7 @@ function syncTuneControls() {
   for (const { t, inp, box, value } of tuneControls) {
     box.checked = inp.disabled = ignoredAxes.has(t.k);
     inp.value = String(Math.round(tuneNow[t.k] * 50));
+    inp.style.setProperty("--fill", (Number(inp.value) + 100) / 2 + "%");
     value.textContent = box.checked ? "Off" : +inp.value === 0 ? "Balanced" :
       `${+inp.value < 0 ? t.lo : t.hi} · ${Math.abs(inp.value)}%`;
     inp.setAttribute("aria-valuetext", value.textContent);
@@ -2543,6 +2544,7 @@ let setUnderMax = null;
       $(lab).textContent = skipped ? "Off" : levelNow().label;
       $(sl).setAttribute("aria-valuetext", levelNow().label);
       if (document.activeElement !== $(sl)) $(sl).value = String(fansToSlider(underMax));
+      $(sl).style.setProperty("--fill", Number($(sl).value) / 10 + "%");
       if (document.activeElement !== $(num)) $(num).value = Number.isFinite(underMax) ? underMax.toLocaleString() : "";
     }
   };
@@ -3722,6 +3724,11 @@ new ResizeObserver(() => {
 
 // Decorative icons are local so navigation never depends on an icon service.
 const icons = {
+  '.axis label[for^="under"]': "M3 6l9-4 9 4-9 4zM3 11l9 4 9-4M3 16l9 4 9-4",
+  '.axis label[for$="-energy"]': "M14 2L4 14h7l-1 8 10-12h-7z",
+  '.axis label[for$="-mood"]': "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+  '.axis label[for$="-polish"]': "M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4",
+  '.axis label[for$="-era"]': "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
   "[data-view=search]": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M16 8l-2.5 5.5L8 16l2.5-5.5Z",
   "[data-view=playlist]": "M3 5h14M3 10h10M3 15h6M19 18V9l3 1M19 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   "[data-view=library]": "M4 4v16M9 4v16M14 5l5 15",
