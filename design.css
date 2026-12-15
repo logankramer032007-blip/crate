@@ -220,3 +220,13 @@ input[type=file]{max-width:100%}
 #hiddenPicks button{flex:none}
 button.hideArtist{font-size:13px;color:var(--mute);min-height:36px}
 button.hideArtist[aria-pressed=true]{color:var(--hot)}
+
+#lastPlaylist{margin-top:22px;padding:20px;border:1px solid #463c5c;border-radius:16px;background:linear-gradient(120deg,#292339,#1c1b23)}
+#sessionName{margin:4px 0 16px;font-size:22px}
+.sessionActions{display:flex;gap:10px;flex-wrap:wrap}
+#resumeList:enabled{background:var(--acc);color:#181022}
+#lastPlaylist .hint,#savedLists span{color:var(--mute);font-size:13px;line-height:1.5}
+#listHistory{border-top:1px solid var(--line);padding-top:10px}
+#savedLists{display:grid;gap:8px;max-height:320px;overflow:auto}
+#savedLists button{display:flex;flex-direction:column;align-items:start;text-align:left;gap:5px;overflow-wrap:anywhere;white-space:normal;padding:14px}
+@media(max-width:540px){.sessionActions button{width:100%}}

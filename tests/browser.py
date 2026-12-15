@@ -28,7 +28,14 @@ with sync_playwright() as pw:
             return r.fulfill(
                 content_type="application/javascript",
                 body=(root / "app.js").read_text()
-                + """\nwindow.test={rememberList,recentExclusions,recording,blocked,tasteMark,readFeedback,loadPlaylist,parsePlaylist,activeTune,importData,flowOrder,pickArtists,renderResults, P,songs,updateStat,listenTo,checkPlaylistLink,renderPlaylistSummary};""",
+                + """\nwindow.test={offlinePlaylist(){
+    let start=3;
+    warmUp=discoverFrom=discoverByListeners=sameArtistPicks=deepen=async()=>[];
+    getTraitVecs=async()=>ALL_TRAITS.map(()=>new Float32Array([1,0]));
+    describePlaylist=async pl=>({list:pl.ids.map(id=>songs.get(id)),tags:[],profile:ALL_TRAITS.map(()=>0),topArtists:[]});
+    pickArtists=async()=>({groups:[start++,start++].map(i=>({key:"artist "+i,songs:[{s:songs.get("au:"+i),score:1}]}))});
+    findForPlaylist=async state=>Object.assign(state,await pickArtists(),{desc:{vecs:await getTraitVecs(),weights:[],tags:[]}});
+    },rememberList,recentExclusions,recording,blocked,tasteMark,readFeedback,loadPlaylist,parsePlaylist,activeTune,importData,flowOrder,pickArtists,renderResults, P,songs,updateStat,listenTo,checkPlaylistLink,renderPlaylistSummary};""",
             )
         if u.startswith("https://media.example/"):
             return r.fulfill(content_type="audio/wav", body=audio.getvalue())
@@ -265,3 +272,45 @@ with sync_playwright() as pw:
     print(
         "Cooldowns, cross-provider duplicates, restore, reload and history export passed"
     )
+    p.click("[data-view=playlist]")
+    p.evaluate("test.offlinePlaylist()")
+    p.click("#freshList")
+    p.wait_for_function("document.querySelectorAll('#savedLists button').length===1")
+    first = p.locator("#plList .t").all_text_contents()
+    assert first == ["Track 3", "Track 4"]
+    p.fill("#fbTextP", "more guitar")
+    p.click("[data-fbgo][data-kind=playlist]")
+    p.wait_for_function("document.querySelectorAll('#savedLists button').length===2")
+    latest = p.locator("#plList .t").all_text_contents()
+    assert latest == ["Track 5", "Track 6"]
+    p.fill("#fbTextP", "slower")
+    p.reload()
+    p.click("#resumeList")
+    p.wait_for_selector("#plList .t")
+    assert p.locator("#plList .t").all_text_contents() == latest
+    assert p.input_value("#fbTextP") == "slower"
+    p.click("#listHistory summary")
+    p.locator("#savedLists button").last.click()
+    p.wait_for_function("document.querySelector('#fbTextP').value==='more guitar'")
+    assert p.locator("#plList .t").all_text_contents() == first
+    assert p.locator("#savedLists button").count() == 2
+    assert not errors, errors
+    print("Fresh start, refinement, resume, drafts and history passed")
+    p.evaluate("test.offlinePlaylist()")
+    p.click("#plMore")
+    p.wait_for_function("document.querySelectorAll('#savedLists button').length===3")
+    p.click("[data-view=library]")
+    p.click("#clearLib")
+    p.click("#clearLib")
+    p.wait_for_function(
+        "document.querySelector('#lastPlaylist').classList.contains('hidden')"
+    )
+    p.reload()
+    p.click("[data-view=playlist]")
+    p.wait_for_function("!!window.test")
+    assert not p.locator("#lastPlaylist").is_visible()
+    assert not p.evaluate(
+        "Object.keys(localStorage).some(k=>k.startsWith('crate.draft.'))"
+    )
+    assert not errors, errors
+    print("More after resume and clearing sessions passed")

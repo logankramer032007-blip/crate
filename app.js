@@ -438,11 +438,12 @@ $("importLib").addEventListener("change", async (e) => {
 let clearArmed = false;
 $("clearLib").addEventListener("click", async () => {
   if (!clearArmed) {
-    clearArmed = true; $("clearLib").textContent = "Click again to clear everything";
+    clearArmed = true; $("clearLib").textContent = "Click again to clear library and saved playlists";
     setTimeout(() => { clearArmed = false; $("clearLib").textContent = "Clear library"; }, 4000);
     return;
   }
   clearArmed = false; $("clearLib").textContent = "Clear library";
+  await clearSessions().catch(sessionError);
   songs.clear(); picked = []; renderPicked();
   try { Object.keys(localStorage).filter((k) => /^crate\.(disc|snow)\./.test(k)).forEach((k) => localStorage.removeItem(k)); } catch {}
   breakdowns.clear(); dzArtistMemo.clear(); dzRelatedMemo.clear(); libVersion++;
@@ -2884,6 +2885,7 @@ async function loadPlaylist(job) {
   allKeys.push(...resolvedKeys);
   playlist = { name, ids, missed, total, source, key: plInputKey(), allKeys, allQs };
   savePlaylist();
+  refreshSessions().catch(sessionError);
   return playlist;
 }
 const plInputKey = () => plTab === "link" ? "link:" + $("plLink").value.trim() : plTab === "file" ? "file:" + ($("plFile").files[0]?.name || "") + ($("plFile").files[0]?.size || "") : "paste:" + $("plPaste").value.trim().length + ":" + $("plPaste").value.trim().slice(0, 80);
@@ -2970,13 +2972,140 @@ function plRow(x, i, state, onPlaylist) {
   li.append(num, art, txt, thumbs(x.s), playButton(x.s));
   return li;
 }
-function renderPlaylistResults(state) {
+// Keep the history index small. IndexedDB preserves vectors, Maps and Sets.
+const sessionDB = new Promise((resolve, reject) => {
+  const req = indexedDB.open("crate-playlists", 1);
+  req.onupgradeneeded = () => {
+    req.result.createObjectStore("lists");
+    req.result.createObjectStore("index");
+  };
+  req.onerror = () => reject(req.error);
+  req.onsuccess = () => resolve(req.result);
+});
+async function sessionData(mode, action) {
+  const db = await sessionDB;
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(["lists", "index"], mode);
+    t.onabort = () => reject(t.error);
+    let result;
+    try { result = action(t.objectStore("lists"), t.objectStore("index")); }
+    catch (e) { t.abort(); reject(e); return; }
+    t.oncomplete = () => resolve(result?.result);
+  });
+}
+function sessionError() {
+  $("sessionWarning").textContent = "Playlist history is unavailable. Check this browser’s storage.";
+}
+const playlistKey = pl => JSON.stringify([pl.name, pl.ids]);
+async function refreshSessions() {
+  const entries = await sessionData("readonly", (_, index) => index.getAll());
+  entries.sort((a,b) => b.created - a.created);
+  $("lastPlaylist").classList.toggle("hidden", !playlist && !entries.length);
+  if (!playlist && !entries.length) return;
+  const key = playlist ? playlistKey(playlist) : entries[0].key;
+  const latest = entries.find(e => e.key === key);
+  $("sessionName").textContent = playlist?.name || latest.name;
+  $("resumeList").disabled = !latest;
+  $("resumeList").onclick = () => latest && restoreList(latest.id);
+  $("freshList").disabled = !playlist;
+  $("listHistory").classList.toggle("hidden", !entries.length);
+  const box = $("savedLists");
+  box.replaceChildren();
+  for (const entry of entries) {
+    const b = document.createElement("button");
+    const title = document.createElement("strong");
+    const info = document.createElement("span");
+    title.textContent = entry.name + " · " + entry.label;
+    info.textContent = new Date(entry.created).toLocaleString() + " · " + entry.count + " songs";
+    b.append(title, info);
+    b.onclick = () => restoreList(entry.id);
+    box.append(b);
+  }
+}
+function resetPlaylistExtras(draft = "") {
+  $("fbTextP").value = draft;
+  $("fbChecksP").replaceChildren();
+  $("fbP").classList.remove("skipped");
+  $("fbMsgP").textContent = "";
+  $("flowP").classList.add("hidden");
+  $("flowP").replaceChildren();
+  extraLiked.playlist.clear();
+}
+function beginList(state, label) {
+  state.session = { id: crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"), created: Date.now(), label,
+    key: playlistKey(state.original), name: state.original.name };
+  resetPlaylistExtras();
+}
+async function saveList(state, count) {
+  // Keep alternate artists for slider changes without duplicating library audio vectors.
+  const { scorer, render, batch, shownSongs, pool, ...snapshot } = state;
+  snapshot.scale = scorer?.scale;
+  const visible = new Set(state.groups.map(g => g.key));
+  snapshot.alternates = (pool || []).filter(g => !visible.has(g.key)).map(g => ({
+    ...g, songs: g.songs.map(({s, ...match}) => ({ ...match, songId:s.id }))
+  }));
+  const entry = { ...state.session, count };
+  await sessionData("readwrite", (lists, index) => {
+    lists.put(snapshot, entry.id);
+    index.put(entry, entry.id);
+  });
+  await refreshSessions();
+}
+function saveDraft() {
+  if (!plState?.session) return;
+  try { localStorage.setItem("crate.draft." + plState.session.id, $("fbTextP").value); }
+  catch { sessionError(); }
+}
+$("fbTextP").addEventListener("input", saveDraft);
+async function restoreList(id) {
+  if (plBusy || fbBusy || finding) return plStatus("Finish or cancel the current search first.", true);
+  plBusy = true;
+  try {
+    const state = await sessionData("readonly", lists => lists.get(id));
+    if (!state) return plStatus("This list is no longer available.", true);
+    state.render = renderPlaylistResults;
+    state.batch = {}; // Viewing a list again doesn't extend its repeat cooldown.
+    const alternates = state.alternates.map(g => ({
+      ...g, songs: g.songs.map(x => ({...x, s:songs.get(x.songId)})).filter(x => x.s)
+    }));
+    state.pool = [...state.groups, ...alternates.filter(g => g.songs.length)];
+    delete state.alternates;
+    // Re-ranking only needs the original score scale. New searches rebuild the scorer.
+    state.scorer = {scale:state.scale};
+    playlist = state.original;
+    savePlaylist();
+    plState = state;
+    resetPlaylistExtras(localStorage.getItem("crate.draft." + id) || "");
+    $("plFound").textContent = "";
+    renderPlaylistSummary(playlist, state.d);
+    renderPlaylistResults(state, true);
+    $("listHistory").open = false;
+    plStatus("Restored " + playlist.name + " from " + new Date(state.session.created).toLocaleString());
+    $("plResults").scrollIntoView({block:"start"});
+    await refreshSessions();
+  } catch { sessionError(); }
+  finally { plBusy = false; }
+}
+$("freshList").onclick = () => runPlaylist(false, playlist);
+async function clearSessions() {
+  playlist = plState = null;
+  savePlaylist();
+  for (const k of Object.keys(localStorage)) if (k.startsWith("crate.draft.")) localStorage.removeItem(k);
+  for (const id of ["lastPlaylist","plSummary","plResults"]) $(id).classList.add("hidden");
+  delete $("plResults").dataset.filled;
+  resetPlaylistExtras();
+  await sessionData("readwrite", (lists,index) => { lists.clear(); index.clear(); });
+  await refreshSessions();
+}
+
+function renderPlaylistResults(state, restoring = false) {
   const ol = $("plList"); ol.textContent = "";
   const sec = $("plResults"); sec.dataset.filled = "1"; sec.classList.toggle("hidden", !inView("playlist"));
   const items = playlistSongs(state);
   state.shownSongs = items;
   items.forEach((x, i) => ol.append(plRow(x, i, state, false)));
   const same = state.same || [];
+  if (!restoring && state.session && items.length + same.length) saveList(state, items.length + same.length).catch(sessionError);
   rememberList(state, "playlist", [...items, ...same].map(x => x.s));
   $("plSameBox").classList.toggle("hidden", !same.length);
   const ol2 = $("plSame"); ol2.textContent = "";
@@ -3050,7 +3179,7 @@ async function findForPlaylist(state, job) {
   state.recent = r.recent;
 }
 
-async function runPlaylist(more) {
+async function runPlaylist(more, original = null) {
   if (plBusy) return;
   if (finding) return plStatus("A song search is running in Discover. Wait for it to finish (or cancel it) first.", true);
   const job = (plJob = { cancelled: false });
@@ -3060,7 +3189,7 @@ async function runPlaylist(more) {
   plStatus(more ? "Finding 20 different songs…" : "Getting started…");
   $("plCancel").classList.remove("hidden"); $("plFind").disabled = true; $("plMore").disabled = true;
   try {
-    if (!more && plTab === "link" && !(playlist && playlist.key === plInputKey())) checkPlaylistLink($("plLink").value);
+    if (!more && !original && plTab === "link" && !(playlist && playlist.key === plInputKey())) checkPlaylistLink($("plLink").value);
     if (more) {
       const st = plState;
       st.groups.forEach((g) => st.skip.add(g.key));
@@ -3071,20 +3200,27 @@ async function runPlaylist(more) {
     } else {
       // Reuse a playlist Crate already listened to, but only if it heard all of it (older versions stopped at 50 songs).
       let pl = playlist && playlist.key === plInputKey() && playlist.ids.every((id) => songs.has(id)) && playlist.ids.length + (playlist.missed?.length || 0) >= (playlist.total || 0) ? playlist : null;
+      if (original) {
+        if (!original.ids.every(id => songs.has(id))) throw new Error("Import this playlist again to recover missing songs.");
+        pl = original;
+      }
       if (!pl) pl = await loadPlaylist(job);
       check(job);
       const d = await describePlaylist(pl, job);
       check(job);
       renderPlaylistSummary(pl, d);
       const targets = d.list.map((s) => s.emb);
-      plState = {
-        d, ids: d.list.map((s) => s.id), targets, target: average(targets), lvl: levelNow(),
+      const next = {
+        original:pl, d, ids: d.list.map((s) => s.id), targets, target: average(targets), lvl: levelNow(),
         exclude: new Set(d.list.map((s) => s.id)), seedKeys: new Set(d.list.map((s) => primaryArtist(s.artist))), skip: new Set(),
         render: renderPlaylistResults,
       };
-      await findForPlaylist(plState, job);
+      await findForPlaylist(next, job);
+      check(job);
+      plState = next;
     }
     check(job);
+    beginList(plState, more ? "More picks" : original ? "Fresh start" : "First picks");
     renderPlaylistResults(plState);
     job.shown = true;
     if (!more) { await sameArtistPicks(plState, job); renderPlaylistResults(plState); }
@@ -3097,7 +3233,7 @@ async function runPlaylist(more) {
     if (isCancel(e) || job.cancelled) plStatus(job.shown ? "Stopped. Showing what Crate found so far." : "Cancelled.");
     else plStatus(e.message, true);
   } finally {
-    if (plJob === job) { plBusy = false; statusTarget = "findStatus"; $("plCancel").classList.add("hidden"); $("plFind").disabled = false; $("plMore").disabled = false; endProgress(job.shown && !job.cancelled); }
+    if (plJob === job) { plJob = null; plBusy = false; statusTarget = "findStatus"; $("plCancel").classList.add("hidden"); $("plFind").disabled = false; $("plMore").disabled = false; endProgress(job.shown && !job.cancelled); }
   }
 }
 $("plFind").addEventListener("click", () => runPlaylist(false));
@@ -3110,7 +3246,7 @@ $("plCopy").addEventListener("click", async () => {
   catch { const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); $("plCopy").textContent = "Copied!"; }
   setTimeout(() => ($("plCopy").textContent = "Copy list"), 1800);
 });
-if (playlist?.name) plStatus(`Last playlist: "${playlist.name}" (${playlist.ids.length} songs). Load it again or bring in a new one.`);
+refreshSessions().catch(sessionError);
 try { const v = localStorage.getItem("crate.view"); if (v === "playlist" || v === "radar" || v === "library") document.querySelector(`[data-view="${v}"]`).click(); } catch {}
 
 
@@ -3152,6 +3288,7 @@ function renderFeedback(kind) {
 document.querySelectorAll("[data-fbskip]").forEach((b) => b.addEventListener("click", () => {
   const f = FB[b.dataset.fbskip];
   $(f.text).value = "";
+  if (b.dataset.fbskip === "playlist") saveDraft();
   $(f.box).querySelectorAll("input[type=checkbox]").forEach((c) => (c.checked = false));
   $(f.box).classList.add("skipped");
 }));
@@ -3275,7 +3412,7 @@ function applyAdj(weights, adj) {
 let fbBusy = false;
 async function runFeedback(kind) {
   const st = kind === "search" ? lastSearch?.state : plState;
-  if (!st || !st.groups || fbBusy) return;
+  if (!st || !st.groups || fbBusy || (plBusy && !plJob)) return;
   const f = FB[kind];
   // If the list is still listening to extra songs, stop that and go; if it's still searching, wait.
   const running = finding ? findJob : plBusy ? plJob : null;
@@ -3350,7 +3487,7 @@ async function runFeedback(kind) {
     if (!r.groups.length) throw new Error("Crate has run out of new artists for this. Try a new search, or loosen the underground setting.");
     st.groups = r.groups; st.scorer = r.scorer; st.pool = r.pool;
     Object.assign(st, {recent:r.recent, batch:null});
-    if (kind === "search") renderResults(st); else { st.same = []; renderPlaylistResults(st); }
+    if (kind === "search") renderResults(st); else { st.same = []; beginList(st, "Refined picks"); renderPlaylistResults(st); }
     $(f.text).value = "";
     extraLiked[kind].clear();
     renderFeedback(kind);
@@ -3371,7 +3508,7 @@ async function runFeedback(kind) {
   } finally {
     fbBusy = false; statusTarget = "findStatus"; endProgress(false);
     if (kind === "search") { if (findJob === job) { finding = false; $("cancelFind").classList.add("hidden"); } }
-    else if (plJob === job) { plBusy = false; $("plCancel").classList.add("hidden"); }
+    else if (plJob === job) { plJob = null; plBusy = false; $("plCancel").classList.add("hidden"); }
     $(f.box).querySelectorAll("button").forEach((b) => (b.disabled = false));
   }
 }
