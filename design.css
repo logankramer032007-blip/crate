@@ -151,3 +151,12 @@ h1{font-size:clamp(30px,7.6vw,42px)}
 }
 input[type=file]{max-width:100%}
 #collection{border-block:1px solid var(--line);padding-block:6px;margin-bottom:20px} #collection summary{justify-content:space-between}
+
+/* Keep the selection visible even under hover and in high contrast modes. */
+.thumbs{display:grid;grid-template-columns:44px 44px;gap:4px}
+.thumbs button{width:44px;min-height:44px;padding:0;font-size:18px}
+.thumbs [data-t=like][aria-pressed=true]{background:#206343;border:2px solid #85e6b1}
+.thumbs [data-t=pass][aria-pressed=true]{background:#802c44;border:2px solid #ff99b3}
+.ratingState{grid-column:1/-1;text-align:center;font-size:13px;font-weight:600;color:#94edc0}
+.ratingState:empty{display:none}
+.thumbs [data-t=pass][aria-pressed=true]~.ratingState{color:#ffa4bd}

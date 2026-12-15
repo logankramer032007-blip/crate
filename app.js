@@ -1262,6 +1262,7 @@ function renderTaste() {
 function paintThumbs(el) {
   const s = songs.get(el.dataset.song) || { id: el.dataset.song };
   const v = tasteOf(s);
+  el.querySelector(".ratingState").textContent = v === "like" ? "Liked" : v === "pass" ? "Disliked" : "";
   el.querySelector("[data-t=like]").setAttribute("aria-pressed", String(v === "like"));
   el.querySelector("[data-t=pass]").setAttribute("aria-pressed", String(v === "pass"));
 }
@@ -1272,6 +1273,10 @@ function thumbs(song) {
     b.addEventListener("click", () => tasteMark(song, tasteOf(song) === t ? null : t, el));
     el.append(b);
   }
+  const state = document.createElement("span");
+  state.className = "ratingState";
+  state.setAttribute("role", "status");
+  el.append(state);
   paintThumbs(el);
   return el;
 }
@@ -2145,7 +2150,7 @@ function audioEl() {
     const a = new Audio(); a.preload = "auto";
     a.onplay = () => { if (P.mode) { P.playing = true; paintButtons(); } };
     a.onpause = () => { P.playing = false; paintButtons(); };
-    a.onended = () => { P.playing = false; if (P.mode) step(1); };
+    a.onended = () => { P.playing = false; paintButtons(); };
     P.el = a;
   }
   return P.el;
@@ -3069,16 +3074,18 @@ function traitsForWords(clause) {
   return [...want].map((w) => ALL_TRAITS.findIndex((t) => t.w === w)).filter((i) => i >= 0);
 }
 // Turn plain-language notes ("too slow", "too much rap", "too mainstream", "no Garbage") into changes.
-// Notes answer "what was off", so a bare phrase means less of it; these words flip it to more.
-const POS = /\b(not enough|needs? more|need more|wanted more|want more|more|lacked|lacking|missing|wish|should have|needed)\b/;
+// Only act on clear preferences. Neutral artist mentions should never create bans.
+const NEG = /\b(too|less|fewer|avoid|skip|hate[ds]?|dislike[ds]?|without|remove|stop|no(?!t)|not a fan|never|don'?t|didn'?t|wasn'?t|not (?:really )?(?:into|liking|enjoying|loving))\b/;
+const POS = /\b(love[ds]?|like[ds]?|enjoy(ed)?|great|favorite|favourite|perfect|keep|amazing|excellent|not enough|needs? more|need more|wanted more|want more|more|lacked|lacking|missing|wish|should have|needed)\b/;
 async function readFeedback(text, shown) {
-  const out = { adj: [], fanMax: undefined, ban: new Set(), notes: [], unused: [] };
+  const out = { prefer: new Set(), adj: [], fanMax: undefined, ban: new Set(), notes: [], unused: [] };
   const clauses = String(text || "").toLowerCase().split(/[.,;!?\n]+|\band\b|\bbut\b|\balso\b/).map((c) => c.trim()).filter((c) => c.length > 1);
   if (!clauses.length) return out;
   const fanVals = shown.map((x) => fans[x.key]).filter((n) => n >= 0).sort((a, b) => a - b);
   const median = fanVals.length ? fanVals[Math.floor(fanVals.length / 2)] : null;
-  const vecs = await getTraitVecs();
   for (const c of clauses) {
+    const negative = NEG.test(c);
+    const positive = !negative && POS.test(c);
     // Size of the artists.
     if (/(too|very|so) (mainstream|popular|famous|well.known|basic|big|commercial)|more (underground|obscure|niche|unknown)|less (popular|mainstream|famous)|smaller artists|heard (of )?(all|them|these) (before|already)/.test(c)) {
       const base = Number.isFinite(underMax) ? underMax : (median || 2e5);
@@ -3093,11 +3100,18 @@ async function readFeedback(text, shown) {
       continue;
     }
     // Artists named in the note.
-    const named = [...new Map(shown.map((x) => [x.key, x])).values()].filter((x) => x.key.length > 2 && norm(c).includes(x.key));
-    if (named.length) { named.forEach((x) => { out.ban.add(x.key); out.notes.push(`no more ${x.name}`); }); continue; }
-    // Sound traits: match the note's words to the traits Crate can hear (plain words first; they're reliable).
-    const want = POS.test(c) && !/\btoo\b/.test(c);
-    const sign = want ? 1 : -1; // it answers "what was wrong", so a bare phrase means less of it
+    const named = [...new Map(shown.map(x => [x.key, x])).values()]
+      .filter(x => x.key.length > 2 && (" " + norm(c) + " ").includes(" " + x.key + " "));
+    if (named.length && (negative || positive)) {
+      for (const x of named) {
+        if (negative) out.ban.add(x.key);
+        else out.prefer.add(x.key);
+        out.notes.push(negative ? `no more ${x.name}` : `more like ${x.name}`);
+      }
+      continue;
+    }
+    if (!positive && !negative) { out.unused.push(c); continue; }
+    const sign = positive ? 1 : -1;
     let idx = traitsForWords(c);
     if (!idx.length) {
       // Unusual wording: fall back to the listening AI, but only when it's very sure.
@@ -3105,6 +3119,7 @@ async function readFeedback(text, shown) {
       if (phrase.length > 2) {
         try {
           const emb = await ask("text", { text: phrase });
+          const vecs = await getTraitVecs();
           const sims = vecs.map((v) => dot(v, emb));
           const mean = sims.reduce((a, b) => a + b, 0) / sims.length;
           const sd = Math.sqrt(sims.reduce((a, b) => a + (b - mean) ** 2, 0) / sims.length) || 1;
@@ -3157,7 +3172,7 @@ async function runFeedback(kind) {
     const shown = shownSongsFor(kind);
     const checked = new Set([...$(f.box).querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value));
     const liked = shown.filter((x) => checked.has(x.s.id));
-    const disliked = liked.length ? shown.filter((x) => !checked.has(x.s.id)) : [];
+    const disliked = shown.filter(x => tasteOf(x.s) === "pass");
     say("Reading your notes…");
     const fb = await readFeedback($(f.text).value, shown);
     check(job);
@@ -3178,7 +3193,9 @@ async function runFeedback(kind) {
     const desc = { ...base, vecs, weights: applyAdj(base.weights || [], fb.adj), avoid: disliked.map((x) => x.s.emb) };
     st.desc = desc;
     // Where to aim.
-    const likedEmb = liked.map((x) => x.s.emb);
+    const preferred = shown.filter(x => fb.prefer.has(x.key) && !fb.ban.has(x.key) && !checked.has(x.s.id));
+    const anchors = [...liked, ...preferred];
+    const likedEmb = anchors.map(x => x.s.emb);
     let target = st.target;
     const mix = (a, b, wa) => { const v = a.map((x, i) => wa * x + (1 - wa) * b[i]); const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
     // Each new list keeps going the way the last one was heading. Ticked songs pull it hard toward what you
@@ -3187,7 +3204,7 @@ async function runFeedback(kind) {
     if (likedEmb.length) {
       target = mix(st.target, average(likedEmb), 0.45);
       st.liked = [...(st.liked || []), ...likedEmb].slice(-24);
-      dirArtists = [...new Map(liked.map((x) => [x.key, x.name])).values()].slice(0, 4);
+      dirArtists = [...new Map(anchors.map((x) => [x.key, x.name])).values()].slice(0, 4);
     } else {
       const lead = shown.slice(0, Math.min(6, shown.length));
       target = mix(st.target, average(lead.map((x) => x.s.emb)), 0.75);
@@ -3459,7 +3476,7 @@ async function openFlow(kind) {
     b.addEventListener("click", () => { flowArc[kind] = arc; draw(); });
     ctl.append(b);
   }
-  const play = document.createElement("button"); play.className = "main"; play.textContent = "▶ Play in this order";
+  const play = document.createElement("button"); play.className = "main"; play.textContent = "▶ Play first song";
   play.addEventListener("click", () => { const first = ol.querySelector("button.play"); if (first) togglePlay(first._song, first); });
   const copy = document.createElement("button"); copy.textContent = "Copy list";
   copy.addEventListener("click", async () => {

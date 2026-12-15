@@ -24,7 +24,7 @@ input[type=text],input[type=search],input[type=url],textarea,select{width:100%;b
 label{display:block;font-weight:600;margin:0 0 6px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 }</style>
-<link rel="stylesheet" href="design.css">
+<link rel="stylesheet" href="design.css?v=55">
 </head>
 <body>
 
@@ -243,10 +243,10 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
   <ol id="resultList"></ol>
   <div id="fbS" class="fb hidden">
-    <h3>Want a different list?</h3>
+    <h3>General feedback</h3>
     <div class="fbq">
-      <label for="fbTextS">What was off about these songs? <span class="hint">Optional. Telling Crate makes your next list better.</span></label>
-      <textarea id="fbTextS" rows="2" placeholder="e.g. too slow, too much rap, too mainstream, no Garbage"></textarea>
+      <label for="fbTextS">What did you like or dislike? <span class="hint">Optional</span></label>
+      <textarea id="fbTextS" rows="2" placeholder="I loved the guitar, but the songs were too slow."></textarea>
       <p class="fbsub">Songs you liked <span class="hint">optional; tick any</span></p>
       <div id="fbChecksS" class="fbchecks"></div>
       <button type="button" class="linkish" data-fbskip="search">Skip these questions</button>
@@ -257,7 +257,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     </div>
     <div class="pbar hidden" id="fbBarS" role="progressbar" aria-label="Loading the new list" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
     <p class="hint fbmsg" id="fbMsgS" role="status"></p>
-    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> keeps the vibe and steers it toward the songs you ticked, away from the ones you didn't, and away from anything your notes say was off.</p>
+    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> uses your feedback and favorite songs to refine the next picks.</p>
   </div>
 </section>
 
@@ -347,10 +347,10 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <ol id="plSame" class="pllist"></ol>
   </div>
   <div id="fbP" class="fb hidden">
-    <h3>Want a different list?</h3>
+    <h3>General feedback</h3>
     <div class="fbq">
-      <label for="fbTextP">What was off about these songs? <span class="hint">Optional. Telling Crate makes your next list better.</span></label>
-      <textarea id="fbTextP" rows="2" placeholder="e.g. too slow, too much rap, too mainstream, no Garbage"></textarea>
+      <label for="fbTextP">What did you like or dislike? <span class="hint">Optional</span></label>
+      <textarea id="fbTextP" rows="2" placeholder="I loved the guitar, but the songs were too slow."></textarea>
       <p class="fbsub">Songs you liked <span class="hint">optional; tick any</span></p>
       <div id="fbChecksP" class="fbchecks"></div>
       <button type="button" class="linkish" data-fbskip="playlist">Skip these questions</button>
@@ -361,7 +361,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     </div>
     <div class="pbar hidden" id="fbBarP" role="progressbar" aria-label="Loading the new list" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
     <p class="hint fbmsg" id="fbMsgP" role="status"></p>
-    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> keeps the vibe and steers it toward the songs you ticked, away from the ones you didn't, and away from anything your notes say was off.</p>
+    <p class="hint" style="margin:6px 0 0"><b>Generate a new list</b> uses your feedback and favorite songs to refine the next picks.</p>
   </div>
 </section>
 
@@ -460,6 +460,6 @@ body.hasplayer{padding-bottom:150px}
 </div>
 <dialog id="upNext"><form method="dialog"><button aria-label="Close queue">✕</button></form><h2>Play queue</h2><ol></ol></dialog>
 
-<script type="module" src="app.js?v=54"></script>
+<script type="module" src="app.js?v=55"></script>
 </body>
 </html>

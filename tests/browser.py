@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 audio = io.BytesIO()
 with wave.open(audio, "wb") as out:
     out.setparams((1, 2, 8000, 0, "NONE", "NONE"))
-    out.writeframes(bytes(160000))
+    out.writeframes(bytes(32000))
 
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -28,7 +28,7 @@ with sync_playwright() as pw:
             return r.fulfill(
                 content_type="application/javascript",
                 body=(root / "app.js").read_text()
-                + """\nwindow.test={loadPlaylist,parsePlaylist,activeTune,importData,flowOrder,pickArtists,renderResults, P,songs,updateStat,listenTo,checkPlaylistLink,renderPlaylistSummary};""",
+                + """\nwindow.test={readFeedback,loadPlaylist,parsePlaylist,activeTune,importData,flowOrder,pickArtists,renderResults, P,songs,updateStat,listenTo,checkPlaylistLink,renderPlaylistSummary};""",
             )
         if u.startswith("https://media.example/"):
             return r.fulfill(content_type="audio/wav", body=audio.getvalue())
@@ -140,6 +140,10 @@ with sync_playwright() as pw:
     assert p.locator(".acard").count() == 10
     p.locator(".acard .play").first.click()
     p.wait_for_function("test.P.el.currentTime>0")
+    p.wait_for_function("test.P.el.ended && !test.P.playing")
+    assert p.evaluate("test.P.i") == 0
+    p.click("#pPlay")
+    p.wait_for_function("test.P.playing && test.P.i === 0")
     p.click("#pPlay")
     p.click("#queueBtn")
     assert p.locator("#upNext li").count() == 10
@@ -152,7 +156,18 @@ with sync_playwright() as pw:
     assert p.locator("#savedList li").count() == 1
     p.click("#pClose")
     p.click("[data-view=search]")
-    p.locator("#resultList .thumbs button").first.click()
+    rating = p.locator("#resultList .thumbs").first
+    for action, label in [("like","Liked"),("pass","Disliked"),("pass",""),("like","Liked")]:
+        rating.locator(f"[data-t={action}]").click()
+        assert rating.locator(".ratingState").text_content() == label
+    assert p.evaluate("""async()=>{
+      const a=[{key:"artist one",name:"Artist One"}];
+      const good=await test.readFeedback("I loved Artist One and loved the guitar",a);
+      const bad=await test.readFeedback("no Artist One, too slow",a);
+      const neutral=await test.readFeedback("Artist One",a);
+      return good.prefer.has("artist one") && !good.ban.size && good.adj.some(x=>x.z>0)
+        && bad.ban.has("artist one") && bad.adj.some(x=>x.z<0) && !neutral.ban.size;
+    }""")
     assert p.evaluate('JSON.parse(localStorage["crate.taste"]).likes.length') == 1
     p.click("[data-view=playlist]")
     p.click("[data-pltab=file]")
