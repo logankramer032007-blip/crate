@@ -2439,7 +2439,7 @@ document.querySelectorAll("[data-pltab]").forEach((b) => b.addEventListener("cli
   document.querySelectorAll("[data-plpanel]").forEach((p) => p.classList.toggle("hidden", p.dataset.plpanel !== plTab));
 }));
 $("plPaste").addEventListener("input", () => pasteInfo());
-$("plLink").addEventListener("input", () => { if (spotifyIds($("plLink").value).length) { $("plPaste").value = $("plLink").value; document.querySelector('[data-pltab="paste"]').click(); pasteInfo(); } });
+$("plLink").addEventListener("input", () => { $("plFound").textContent = ""; if (spotifyIds($("plLink").value).length) { $("plPaste").value = $("plLink").value; document.querySelector('[data-pltab="paste"]').click(); pasteInfo(); } });
 const plStatus = (m, err) => { $("plStatus").textContent = m; $("plStatus").classList.toggle("err", !!err); progressFrom("plStatus", m); };
 
 // Check a pasted link right away (before any loading) and unwrap Google-style links.
@@ -2583,9 +2583,10 @@ const SPOTIFY_HELPER = "https://crate-spotify.logankramer032007.workers.dev";
 async function spotifyPlaylist(link) {
   if (!SPOTIFY_HELPER) return null;
   try {
-    const r = await fetch(`${SPOTIFY_HELPER}/?url=${encodeURIComponent(link)}`);
+    const endpoint = document.querySelector('meta[name="crate-playlist-api"]')?.content || SPOTIFY_HELPER + "/";
+    const r = await fetch(`${endpoint}?url=${encodeURIComponent(link)}`, { signal: AbortSignal.timeout(22000) });
     const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "The Spotify helper didn't answer.");
+    if (!r.ok || !Array.isArray(j.tracks)) throw new Error(j.error || "The playlist service didn’t return a track list.");
     return j;
   } catch (e) {
     if (/music\.apple\.com/i.test(link)) throw new Error(`Couldn't open that Apple Music link: ${e.message}`);
@@ -2661,7 +2662,9 @@ async function loadPlaylist(job) {
     else if (/music\.apple\.com\/[^\s]*(playlist|album)\//i.test(url) && SPOTIFY_HELPER) {
       plStatus("Opening the Apple Music playlist…");
       const am = await spotifyPlaylist(url);
+      check(job);
       if (!am.tracks.length) throw new Error("That Apple Music playlist looks empty, or it isn't shared publicly. In Apple Music: ⋯ › Share Playlist › Copy Link.");
+      $("plFound").textContent = `${am.name} · ${am.tracks.length} tracks found`;
       name = am.name; items = am.tracks.map((t) => ({ title: t.title, artist: t.artist }));
     }
     if (/youtube\.com|youtu\.be|soundcloud\.com/i.test(url)) throw new Error("That service doesn't let other websites read playlists. Convert it to a CSV file with tunemymusic.com, then use \"Upload a file\".");
@@ -2897,6 +2900,7 @@ async function runPlaylist(more) {
   if (plBusy) return;
   if (finding) return plStatus("A song search is running in Discover. Wait for it to finish (or cancel it) first.", true);
   const job = (plJob = { cancelled: false });
+  if (!more) $("plFound").textContent = "";
   plBusy = true; statusTarget = "plStatus";
   startProgress("plStatus", more ? "newlist" : "playlist");
   plStatus(more ? "Finding 20 different songs…" : "Getting started…");
