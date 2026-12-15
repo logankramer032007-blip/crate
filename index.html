@@ -115,11 +115,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 .opts select{width:auto}
 #findStatus{color:var(--mute);margin:12px 0 0;min-height:1.4em}
 .under{margin-top:16px}
-.under input{width:100%;accent-color:var(--acc);height:44px;margin:0}
+.under input,.tune input[type=range]{width:100%;accent-color:var(--acc);height:44px;margin:0}
 .underexact{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
 .underexact label{margin:0;font-weight:400}
 .underexact input{width:140px;margin:0}
-.under .ends{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:-6px}
+.under .ends,.tune .ends{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:-6px}
 .findrow{display:flex;gap:10px;margin-top:16px}
 .findrow #find{flex:1}
 #cancelFind,#cancelExplain{border-color:var(--hot);color:var(--hot)}
@@ -346,16 +346,14 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 
 <style>
 .pllist{list-style:none;margin:0;padding:0}
-.tune{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 18px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 16px 6px;margin:0 0 14px}
-.tune .thead{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tune{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:20px 0 16px}
+.tune .thead{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:center;gap:10px}
 .tune .thead b{font-family:Syne,Inter,sans-serif;font-size:16px}
-.tune label{font-size:14px;margin:0}
+.tune label{margin:0}
 .tune .axis{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .tune .skip{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:400;cursor:pointer;min-height:32px}
 .tune .skip input{accent-color:var(--acc);width:17px;height:17px;margin:0}
 .tune input:disabled,.tune input:disabled + .ends{opacity:.55}
-.tune input[type=range]{width:100%;accent-color:var(--acc);height:32px;margin:0}
-.tune .ends{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin-top:-6px}
 .thumbs{display:flex;gap:4px;flex:none}
 .thumbs button{width:40px;min-height:40px;padding:0;font-size:16px;background:transparent}
 .thumbs button[aria-pressed=true]{border-color:var(--acc);background:#2a2340}
