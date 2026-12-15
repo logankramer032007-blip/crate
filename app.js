@@ -8,6 +8,7 @@ const norm = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "
 const searchLinks = (s) => {
   const q = encodeURIComponent(`${s.title} ${s.artist}`);
   return {
+    audius: s.audiusPath ? `https://audius.co/${String(s.audiusPath).replace(/^\/+/, "")}` : `https://audius.co/search/tracks/${q}`,
     apple: s.appleUrl || `https://music.apple.com/us/search?term=${q}`,
     spotify: `https://open.spotify.com/search/${q}`,
     soundcloud: `https://soundcloud.com/search/sounds?q=${q}`,
@@ -162,7 +163,7 @@ function jsonp(url) {
     document.head.append(s);
   });
 }
-// One shape for songs from either catalog.
+// One shape for songs from any catalog.
 const fromApple = (r) => ({
   id: `am:${r.trackId}`, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
   artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl || "", appleUrl: r.trackViewUrl || "",
@@ -182,7 +183,25 @@ const deezerSongs = (q, limit) =>
   jsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=${limit}&output=jsonp`)
     .then((d) => (d.data || []).filter((t) => t.preview).map(fromDeezer)).catch(() => []);
 
-// Search both catalogs at once, merge, drop duplicates, and rank by how well each matches what was typed.
+const AUDIUS_API = "https://api.audius.co/v1";
+async function audiusSongs(query, limit) {
+  if (!query) return [];
+  try {
+    const params = new URLSearchParams({ query, limit, app_name: "Crate" });
+    const response = await fetch(`${AUDIUS_API}/tracks/search?${params}`, { signal: AbortSignal.timeout(3500) });
+    if (!response.ok) return [];
+    const { data } = await response.json();
+    return data.filter(t => t?.is_streamable && !t.is_stream_gated && !t.is_unlisted &&
+      t.title && t.user?.name && t.id && /^[a-zA-Z0-9]+$/.test(t.id)).map(t => ({
+        id: `au:${t.id}`, source: "audius", title: t.title, artist: t.user.name, album: "",
+        artwork: httpsOnly(t.artwork?.["150x150"]), appleUrl: "",
+        audiusPath: t.permalink || "",
+        previewUrl: `${AUDIUS_API}/tracks/${t.id}/stream?app_name=Crate`,
+      }));
+  } catch { return []; }
+}
+
+// Search all catalogs at once, merge, drop duplicates, and rank by how well each matches what was typed.
 function editDistance(a, b) {
   const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j++) dp[0][j] = j;
@@ -192,9 +211,10 @@ function editDistance(a, b) {
   return dp[a.length][b.length];
 }
 async function searchSongs(query, limit = 8) {
+  if (/^audius:/i.test(query)) return audiusSongs(query.slice(7).trim(), limit);
   const words = norm(query).split(" ").filter((w) => w && w !== "by");
   const clean = words.join(" ");
-  const [a, d] = await Promise.all([appleSongs(clean, 12), deezerSongs(clean, 12)]);
+  const [a, d, au] = await Promise.all([appleSongs(clean, 12), deezerSongs(clean, 12), audiusSongs(query, 12)]);
   const seen = new Map();
   const near = (w, list) => w.length >= 3 && list.some((x) => Math.abs(x.length - w.length) <= 1 && editDistance(w, x) <= 1);
   const rate = (c, i, n, weight) => {
@@ -216,6 +236,7 @@ async function searchSongs(query, limit = 8) {
   };
   d.forEach((c, i) => add(c, rate(c, i, d.length, 1.5)));
   a.forEach((c, i) => add(c, rate(c, i, a.length, 0.5)));
+  au.forEach((c, i) => add(c, rate(c, i, au.length, 0.5)));
   return [...seen.values()].sort((x, y) => y.score - x.score).slice(0, limit).map((x) => x.c);
 }
 
@@ -416,7 +437,7 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click
   document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
   document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
 }));
-// Live predictions as you type: your library first, then Apple Music + Deezer.
+// Live predictions as you type: your library first, then online catalogs.
 let suggestSeq = 0, suggestTimer = null, suggestItems = [], suggestIndex = -1;
 function suggestRow(c, label) {
   const li = document.createElement("li");
@@ -441,9 +462,9 @@ function drawSuggestions(lib, online, loading) {
   for (const s of lib) { ul.append(suggestRow(s, "In your library")); suggestItems.push(s); }
   for (const c of online) {
     if (libKeys.has(songKey(c))) continue;
-    ul.append(suggestRow(c, c.source === "apple" ? "Apple Music" : "Deezer")); suggestItems.push(c);
+    ul.append(suggestRow(c, c.source === "audius" ? "Audius" : c.source === "apple" ? "Apple Music" : "Deezer")); suggestItems.push(c);
   }
-  if (loading) { const li = document.createElement("li"); li.className = "shint"; li.textContent = "Searching Apple Music and Deezer…"; ul.append(li); }
+  if (loading) { const li = document.createElement("li"); li.className = "shint"; li.textContent = "Searching music catalogs…"; ul.append(li); }
   else if (!suggestItems.length) { const li = document.createElement("li"); li.className = "shint"; li.textContent = "No songs found. Check the spelling, or try just the song title."; ul.append(li); }
   ul.classList.toggle("hidden", !ul.children.length);
 }
@@ -494,7 +515,7 @@ function chooseSuggestion(c) {
 }
 // Make sure a song is in the library (listening to it if it's new) and return its id.
 async function ensureSong(c, job) {
-  const existing = songs.get(c.id) || songByKey(c);
+  const existing = songs.get(c.id) || (c.source !== "audius" && songByKey(c));
   if (existing) return existing.id;
   status(`Listening to "${c.title}" by ${c.artist}…`);
   if (!(await listenTo(c, job))) throw new Error(`The preview for "${c.title}" isn't available. Try another version of it.`);
@@ -511,10 +532,10 @@ async function addPick(c, job) {
   return id;
 }
 async function addFromSearch(query, job) {
-  status(`Looking up "${query}" on Apple Music and Deezer…`);
+  status(`Looking up "${query}" in music catalogs…`);
   const results = await searchSongs(query, 1);
   check(job);
-  if (!results.length) throw new Error(`Couldn't find "${query}" on Apple Music or Deezer. Check the spelling, or pick from the list as you type.`);
+  if (!results.length) throw new Error(`Couldn't find "${query}" in the music catalogs. Check the spelling, or pick from the list as you type.`);
   $("libSearch").value = "";
   return addPick(results[0], job);
 }
@@ -722,6 +743,18 @@ async function freshPreview(s) {
   return s.previewUrl;
 }
 async function fetchPreview(s) {
+  // Audius serves full MP3s. Limit analysis to roughly 30 seconds at 320 kbps.
+  if (s.previewUrl?.startsWith(AUDIUS_API + "/tracks/")) {
+    const res = await fetch(s.previewUrl, { headers: { Range: "bytes=0-1199999" },
+      signal: AbortSignal.timeout(15000) }).catch(() => null);
+    if (!res?.ok) return null;
+    if (res.status !== 206 && !(Number(res.headers.get("Content-Length")) > 0 &&
+        Number(res.headers.get("Content-Length")) <= 1200000)) {
+      await res.body?.cancel();
+      return null;
+    }
+    return res.arrayBuffer();
+  }
   let res = s.previewUrl ? await fetch(s.previewUrl).catch(() => null) : null;
   if (!res || !res.ok) { const u = await freshPreview(s); res = u ? await fetch(u).catch(() => null) : null; }
   return res && res.ok ? res.arrayBuffer() : null;
@@ -1992,7 +2025,8 @@ $("cancelFind").addEventListener("click", () => {
 let lastSearch = null;
 function linkRow(L, cls) {
   const links = document.createElement("div"); links.className = cls;
-  [["apple", "Apple Music"], ["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube Music"]].forEach(([k, label], i) => {
+  [["apple", "Apple Music"], ["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["youtube", "YouTube Music"], ["audius", "Audius"]].forEach(([k, label], i) => {
+    if (!L[k]) return;
     const el = document.createElement("a"); el.href = L[k]; el.target = "_blank"; el.rel = "noopener"; el.textContent = label;
     if (i === 0) el.className = "first";
     links.append(el);
