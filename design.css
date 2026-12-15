@@ -51,11 +51,32 @@ details[open]>summary:after{transform:rotate(225deg);margin-top:8px}
 .summary{margin-left:auto;color:var(--mute);font-size:14px;font-weight:400;text-align:right;max-width:55%}
 .settings svg{color:var(--acc)}
 .tune{margin-top:0}
-.tune .thead{color:var(--mute);font-size:14px}
-.tune .axis{justify-content:flex-start}
-.tune .skip{margin-left:auto}
-.tune output{color:var(--acc);font-size:13px}
-#underLabel,#underLabel2{color:var(--acc);margin-left:8px}
+.tune .thead{color:var(--mute);font-size:14px;flex-wrap:nowrap}
+.tune .thead button{flex:none;padding:0 12px;text-decoration:none}
+.tune .axis{display:grid;grid-template-columns:auto 1fr auto;gap:0 10px;align-items:center;min-height:44px}
+.tune .axis label{margin:0}
+.tune .skip{
+  grid-column:3;grid-row:1;display:inline-flex;align-items:center;gap:7px;
+  padding:0 11px;min-height:34px;border:1px solid #555461;border-radius:99px;
+  color:var(--mute);font-size:13px;font-weight:500;white-space:nowrap;
+  position:relative;cursor:pointer;user-select:none
+}
+.tune .skip::after{content:"";position:absolute;inset:-5px 0}
+.tune .skip:has(:checked){background:#302a43;border-color:#675689;color:#ddcfff}
+.tune .skip:has(:focus-visible){outline:2px solid var(--acc);outline-offset:3px}
+.tune .skip:hover{border-color:var(--acc)}
+.tune .skip input{position:relative;z-index:1;width:16px;height:16px;cursor:pointer;margin:0;accent-color:var(--acc)}
+.tune output,.tune .axis .hint{color:var(--acc);font-size:13px}
+.tune .axis:has(:checked) :is(output,.hint){display:none}
+.tune input[type=range]{margin-top:-5px}
+.tune input[type=range]:disabled + .ends{opacity:.8}
+@media(max-width:600px){
+  .tune .axis{grid-template-columns:1fr auto;column-gap:5px;align-content:center}
+  .tune .skip{grid-column:2;grid-row:1/3;font-size:12px;padding:0 9px;gap:6px}
+  .tune .axis .hint{display:block}
+  .tune .axis:has(:checked) .skip,.tune .under .skip{grid-row:1}
+  .tune output{grid-column:1;grid-row:2}
+}
 .underexact input{width:135px}
 #find,#plFind{flex:1;min-height:54px}
 .note,.foot{color:var(--mute);font-size:13px;text-align:center}
