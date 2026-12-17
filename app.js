@@ -623,6 +623,8 @@ function renderPicked(loading) {
     x.addEventListener("click", () => { picked = picked.filter((p) => p !== id); renderPicked(); });
     chip.append(x); box.append(chip);
   }
+  const findLabel = $("find").querySelector(".findLabel");
+  if (findLabel) findLabel.textContent = picked.length > 1 ? `Find songs like these ${picked.length}` : "Find similar songs";
   if (picked.length > 1) {
     const clr = document.createElement("button"); clr.className = "clearpicks"; clr.textContent = "Clear all";
     clr.addEventListener("click", () => { picked = []; renderPicked(); });
@@ -2211,6 +2213,9 @@ function renderResults(state) {
   state.soundLines ||= {};
   $("results").classList.toggle("hidden", !groups.length || !inView("search"));
   $("results").dataset.filled = groups.length ? "1" : "";
+  const seed = lastSearch?.seedLabel || "";
+  $("seedLine").textContent = seed ? `Based on ${seed}` : "";
+  $("seedLine").classList.toggle("hidden", !seed);
   // A new list that hasn't been explained yet: clear the old explanation.
   if (!groups.some((g) => state.soundLines[g.key])) { $("explainSummary").textContent = ""; $("explainSummary").classList.add("hidden"); $("explainStatus").textContent = ""; }
   const ghi = Math.max(...groups.map((g) => g.score)), glo = Math.min(...groups.map((g) => g.score));
@@ -2240,7 +2245,9 @@ function renderResults(state) {
     if (!why.textContent) why.classList.add("hidden");
     const sound = document.createElement("p"); sound.className = "why";
     if (state.soundLines[g.key]) sound.textContent = state.soundLines[g.key]; else sound.classList.add("hidden");
-    info.append(n, h, m, why, sound, linkRow(artistLinks(g.name), "links"), artistButton(g.key, g.name));
+    const acts = document.createElement("div"); acts.className = "aacts";
+    acts.append(linkRow(artistLinks(g.name), "links"), artistButton(g.key, g.name));
+    info.append(n, h, m, why, sound, acts);
     head.append(art, info);
     const list = document.createElement("ol"); list.className = "slist";
     const hi = g.songs[0]?.score ?? 0, lo = g.songs.at(-1)?.score ?? 0;
@@ -2252,7 +2259,10 @@ function renderResults(state) {
       const r2 = hi === lo ? 1 : (x.score - lo) / (hi - lo);
       const sub = document.createElement("div"); sub.className = "a";
       sub.textContent = si === 0 ? "Best pick for you" : r2 > 0.5 ? "Strong pick" : "Worth a listen";
-      txt.append(t, sub, linkRow(searchLinks(x.s), "links small"));
+      sub.className = "smeta";
+      const meta = document.createElement("div"); meta.className = "srowmeta";
+      meta.append(sub, linkRow(searchLinks(x.s), "links small"));
+      txt.append(t, meta);
       if (x.s.artwork) {
         const cover = new Image(); cover.loading = "lazy"; cover.alt = "";
         cover.className = "trackArt"; cover.src = x.s.artwork;
@@ -2383,6 +2393,10 @@ function playButton(song) {
   b.addEventListener("click", () => togglePlay(song, b));
   return b;
 }
+$("playAll").addEventListener("click", () => {
+  const first = $("resultList").querySelector("button.play");
+  if (first) togglePlay(first._song, first);
+});
 function togglePlay(song, btn) {
   unlockAudio();
   const cur = P.queue[P.i];

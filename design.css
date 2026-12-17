@@ -230,3 +230,40 @@ button.hideArtist[aria-pressed=true]{color:var(--hot)}
 #savedLists{display:grid;gap:8px;max-height:320px;overflow:auto}
 #savedLists button{display:flex;flex-direction:column;align-items:start;text-align:left;gap:5px;overflow-wrap:anywhere;white-space:normal;padding:14px}
 @media(max-width:540px){.sessionActions button{width:100%}}
+
+/* Discover results: tighter rows, clearer hierarchy */
+.rhead{align-items:flex-end}
+#seedLine{margin:6px 0 0;color:var(--mute);font-size:14px;line-height:1.4;max-width:62ch;overflow-wrap:anywhere}
+.rhead .playall{background:var(--acc);border-color:var(--acc);color:#181022}
+.ahead{align-items:flex-start;gap:18px}
+.arank{font-size:13px;letter-spacing:.04em}
+.aname{margin:0 0 4px}
+.aacts{display:flex;align-items:center;flex-wrap:wrap;gap:2px 16px;margin-top:2px}
+button.hideArtist{border:0;background:none;text-decoration:none;padding:0 2px;min-height:34px;font-weight:500}
+button.hideArtist:hover{color:var(--ink)}
+.slist{margin-top:16px}
+.srow{padding:8px 0;gap:12px;flex-wrap:nowrap}
+.srow:has(.play.on){padding-inline:8px;border-radius:10px}
+.srow .stxt{flex:1 1 auto;min-width:0}
+.srow .t{font-weight:600;line-height:1.3}
+.srowmeta{display:flex;align-items:center;flex-wrap:wrap;gap:0 12px}
+.smeta{font-size:13px;color:var(--mute)}
+.srow:first-child .smeta{color:var(--acc)}
+.srowmeta .services summary{min-height:28px}
+.srow .trackArt{width:48px;height:48px;flex:none}
+.srow .thumbs{grid-template-columns:40px 40px}
+.srow .thumbs button{width:40px;min-height:40px;font-size:16px}
+.srow .play{width:42px;min-height:42px}
+@media(max-width:740px){
+  .acard{padding:16px}
+  .ahead{gap:14px}
+  .srow{gap:8px;flex-wrap:nowrap}
+  .srow .stxt{flex:1 1 auto}
+  .srow .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .srow .trackArt{width:40px;height:40px}
+  .srow .thumbs{grid-template-columns:36px 36px;gap:3px;margin-left:0}
+  .srow .thumbs button{width:36px;min-height:36px;font-size:15px}
+  .srow .play{width:38px;min-height:38px}
+  .srow .services[open]{flex-basis:100%}
+}
+@media(max-width:580px){.rhead .findrow .playall{flex-basis:100%}}
