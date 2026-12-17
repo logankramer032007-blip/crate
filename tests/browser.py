@@ -35,6 +35,21 @@ with sync_playwright() as pw:
                 + """\nwindow.test={
     // Identical similarity to the query, different secondary qualities.
     clue(i) { learnFrom(lastSearch.state.groups[i].songs[0].s,0.1,"search"); },
+    autoFixture(){
+      window.runs=[];
+      for (const name of ["Alpha","Beta","Gamma"]) songs.set(name,{id:name,artist:name,title:name,emb:new Float32Array([1,0])});
+      ensureSong=async(c,job)=>{await sleep(300);check(job);return c.id};
+      describeSong=async()=>({profile:ALL_TRAITS.map(()=>0),keys:[],sections:[],tags:[],review:"Fixture"});
+      getTraitVecs=async()=>ALL_TRAITS.map(()=>new Float32Array([1,0]));
+      discoverByProducers=async()=>({links:new Map(),credits:[]});
+      discoverByListeners=async()=>new Map();
+      ask=async()=>null;
+      discoverFrom=discoverByDescription=snowball=deepen=deepenTop=sameArtistsDiscover=async()=>false;
+      pickArtists=async(t,exclude)=>{
+        runs.push([...exclude]);
+        return {groups:[{name:"Gamma",key:"gamma",score:1,songs:[{s:songs.get("Gamma"),score:1}]}]};
+      };
+    },
     setActive(ranked){
       ranked.target=new Float32Array([1,0]);
       lastSearch={state:ranked};
@@ -465,3 +480,29 @@ with sync_playwright() as pw:
     assert p.evaluate('JSON.parse(localStorage["crate.taste"]).likes.length') == 0
     assert not errors, errors
     print("Adaptive recording, reversal, profile export, pause, reload, deletion and reset passed")
+
+    p.reload()
+    p.wait_for_function("!!window.test")
+    p.click("[data-view=search]")
+    p.evaluate("test.autoFixture()")
+    p.fill("#libSearch", "Alpha")
+    p.locator("#suggest [role=option]").first.click()
+    p.wait_for_selector("#resultList .drow")
+    assert p.evaluate("runs") == [["Alpha"]]
+    p.check("#buildBlend")
+    p.fill("#libSearch","Beta")
+    p.press("#libSearch","ArrowDown")
+    p.press("#libSearch","Enter")
+    p.wait_for_function("document.querySelector('#stopPick').classList.contains('hidden')")
+    assert p.evaluate("runs.length") == 1
+    p.click("#find")
+    p.wait_for_function("runs.length===2")
+    assert p.evaluate("runs[1]") == ["Alpha","Beta"]
+    p.uncheck("#buildBlend")
+    p.fill("#libSearch","Gamma")
+    p.locator("#suggest [role=option]").first.click()
+    p.click("#stopPick")
+    p.wait_for_timeout(400)
+    assert p.evaluate("runs.length") == 2
+    assert not errors, errors
+    print("One-tap selection, manual blend and cancellation passed")
