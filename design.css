@@ -313,3 +313,50 @@ button.dig:hover{color:var(--acc)}
 #installApp:not(.hidden){margin-left:auto}
 #installApp:not(.hidden)~#help{margin-left:0}
 @media(min-width:741px){#installApp:not(.hidden){margin-left:auto}.top:has(#installApp:not(.hidden)) .views{margin-left:auto}}
+
+/* Discover: one song per artist */
+.acard.drow{padding:14px 18px;margin-bottom:8px;border-radius:14px}
+.dmain{display:flex;align-items:center;gap:14px}
+.drank{width:22px;flex:none;text-align:center;color:var(--acc);font-family:Syne,Inter,sans-serif;font-weight:800;font-size:15px}
+.dart{width:64px;height:64px;border-radius:10px;object-fit:cover;flex:none;background:var(--line);display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:22px}
+.dtxt{flex:1 1 auto;min-width:0}
+.dtitle{font-weight:700;font-size:17px;line-height:1.3}
+.dartist{font-size:14px;color:var(--mute);line-height:1.4}
+.dartist strong{color:var(--ink);font-weight:600}
+.dfit{color:var(--ok)}
+.drow .why{margin:3px 0 0;font-size:14px;color:var(--mute)}
+.drow .srowmeta{margin-top:2px;gap:0 14px}
+.drow button.hideArtist{min-height:28px}
+.dside{display:flex;align-items:center;gap:8px;flex:none}
+.dside .thumbs{grid-template-columns:40px 40px}
+.dside .thumbs button{width:40px;min-height:40px;font-size:16px}
+.dside .play{width:46px;min-height:46px}
+button.moreby{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;min-height:30px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600;color:var(--acc);border-color:#4a4060;background:#221d31}
+button.moreby[aria-expanded=true]{background:#332944;border-color:#6d5a99}
+button.moreby:disabled{opacity:.85;cursor:progress}
+.morelist{margin:10px 0 0 36px;border-top:1px solid var(--line)}
+.morelist .hint{padding:10px 0}
+@media(max-width:740px){
+  .acard.drow{padding:12px}
+  .dmain{gap:10px;flex-wrap:wrap}
+  .drank{display:none}
+  .dart{width:52px;height:52px}
+  .dtxt{flex:1 1 calc(100% - 62px)}
+  .dtitle{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dside{width:100%;justify-content:flex-end;margin-top:-4px}
+  .dside .thumbs{grid-template-columns:36px 36px}
+  .dside .thumbs button{width:36px;min-height:36px}
+  .dside .play{width:42px;min-height:42px}
+  .morelist{margin-left:0}
+}
+@media(max-width:740px){
+  .dmain{display:grid;grid-template-columns:52px minmax(0,1fr) auto;grid-template-areas:"art txt play" "art txt thumbs";column-gap:10px;row-gap:6px;align-items:start}
+  .dart{grid-area:art}
+  .dtxt{grid-area:txt}
+  .dside{display:contents}
+  .dside .play{grid-area:play;justify-self:end}
+  .dside .thumbs{grid-area:thumbs;align-self:start}
+  .drow .srowmeta{gap:0 10px}
+  button.moreby{margin:4px 0 2px}
+}
+.better{display:inline-block;vertical-align:2px;margin-left:4px;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;color:#181022;background:var(--ok);white-space:nowrap}
