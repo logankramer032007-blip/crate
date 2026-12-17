@@ -3,6 +3,7 @@
 import io
 import json
 import shutil
+import subprocess
 import wave
 from pathlib import Path
 
@@ -10,6 +11,9 @@ from playwright.sync_api import sync_playwright
 
 # Route to repository files and an offline, silent audio sample.
 root = Path(__file__).resolve().parents[1]
+if shutil.which("node"):
+    subprocess.run(["node", str(root / "tests/learning.cjs")], check=True)
+    subprocess.run(["node", str(root / "tests/evaluate.cjs")], check=True)
 audio = io.BytesIO()
 with wave.open(audio, "wb") as out:
     out.setparams((1, 2, 8000, 0, "NONE", "NONE"))
@@ -28,7 +32,87 @@ with sync_playwright() as pw:
             return r.fulfill(
                 content_type="application/javascript",
                 body=(root / "app.js").read_text()
-                + """\nwindow.test={offlinePlaylist(){
+                + """\nwindow.test={
+    // Identical similarity to the query, different secondary qualities.
+    clue(i) { learnFrom(lastSearch.state.groups[i].songs[0].s,0.1,"search"); },
+    setActive(ranked){
+      ranked.target=new Float32Array([1,0]);
+      lastSearch={state:ranked};
+      renderResults(ranked);
+    },
+    quality(){
+      songs.clear();libVersion++;
+      taste={likes:[],passes:[],banned:[],traits:{},liked:{}};
+      const track=(id,v)=>{
+        const s={id,title:id,artist:id,emb:unit(v),discovered:true};
+        songs.set(id,s);return s;
+      };
+      const target=track("seed",[1,0,0]).emb;
+      const a=track("a",[.8,.6,0]), b=track("b",[.8,-.6,0]);
+      track("liked",[.9,.4,0]);track("unrelated",[0,-1,0]);
+      track("disliked",[.9,-.4,0]);track("far",[0,1,0]);
+      const exclude=new Set(["seed"]);
+      const delta=(desc=null)=>{
+        const score=makeScorer(target,exclude,desc);
+        return score(a).score-score(b).score;
+      };
+      const neutral=delta();
+      taste.likes=["unrelated"];const unrelated=delta();
+      taste.likes=["liked"];const liked=delta();
+      taste.likes=[];taste.passes=["disliked"];const passed=delta();
+      taste.passes=[];
+      const vecs=ALL_TRAITS.map((_,i)=>unit(i===0?[0,1,0]:i===1?[0,-1,0]:[0,0,1]));
+      const focused=i=>delta({vecs,weights:[],focus:[i]});
+      const seeds=[target,a.emb,b.emb,songs.get("far").emb];
+      let error=0;
+      for(const w of [0.15,0.5,1]) for(const k of [1,3]){
+        const similarity=seedSimilarity(target,Object.assign(seeds,{w,k}));
+        for(const {emb} of songs.values()){
+          const sorted=seeds.map(v=>dot(v,emb)).sort((a,b)=>b-a);
+          const exact=w*dot(target,emb)+(1-w)*sorted.slice(0,k).reduce((x,y)=>x+y,0)/k;
+          error=Math.max(error,Math.abs(similarity(emb)-exact));
+        }
+      }
+      picked=["seed"];renderFocus([vecs.map((_,i)=>i%2?0:1)]);
+      return {neutral,unrelated,liked,passed,positive:focused(0),negative:focused(1),error};
+    },
+    async votes(){
+      const get=jsonp, listen=listenToTracks;
+      let requests=0;
+      const track=name=>({artist:{name},preview:"preview"});
+      try {
+        jsonp=async url=>{
+          if(url.includes("search/playlist"))return {data:[{id:1},{id:2}]};
+          requests++;
+          return {data:(url.includes("/1/")?["Solo","Solo","Solo","Shared"]:["Shared"]).map(track)};
+        };
+        listenToTracks=async list=>list.map(t=>t.artist.name);
+        const order=await discoverByDescription([],{},ANY,[["rock",1],["pop",1]],2001);
+        return [requests,order];
+      } finally {jsonp=get;listenToTracks=listen}
+    },
+    async depthTest(pin){
+    let calls=0;
+    const artist=pin?"Pinned":"Automatic", key=primaryArtist(artist);
+    const tracks=Array.from({length:9},(_,i)=>({artist,id:artist+i,title:"Song "+(i+1),emb:new Float32Array([1,0])}));
+    findArtistSongs=async()=>{calls++;return tracks};
+    listenToAll=async list=>{for(const s of list)songs.set(s.id,s);libVersion++};
+    await listenToAll(tracks.slice(0,1));
+    const scorer=s=>({score:s.title==="Song 6"?1:0.8});
+    const exclude=new Set(), recent={tracks:new Set()};
+    const g=groupFor(key,scorer,exclude,recent);
+    const state={groups:[g],scorer,exclude,recent};
+    lastSearch={state};
+    renderResults(state);
+    const button=document.querySelector("#resultList .moreby");
+    if(pin)button.focus();
+    await deepen(state,{},3);
+    await deepenTop(state,{});
+    const kept=document.activeElement===button;
+    const title=g.songs[0].s.title;
+    await toggleMoreBy(state,g);
+    return [calls,g.heard,title,kept,document.querySelector(".morelist .t")?.textContent];
+    },offlinePlaylist(){
     let start=3;
     warmUp=discoverFrom=discoverByListeners=sameArtistPicks=deepen=async()=>[];
     getTraitVecs=async()=>ALL_TRAITS.map(()=>new Float32Array([1,0]));
@@ -152,7 +236,7 @@ with sync_playwright() as pw:
         p.evaluate("""async()=>{
  const data={songs:Array.from({length:12},(_,i)=>({id:'au:'+i,source:'audius',title:'Track '+i,artist:'Artist '+i,previewUrl:'https://media.example/'+i,discovered:true,emb:btoa(String.fromCharCode(...new Uint8Array(new Float32Array([i/12,1-i/12]).buffer)))}))};
  await test.importData(data);test.updateStat();
- const ranked=await test.pickArtists(new Float32Array([1,0]),new Set(),new Set());test.renderResults(ranked);return ranked.groups.length;
+ const ranked=await test.pickArtists(new Float32Array([1,0]),new Set(),new Set());test.setActive(ranked);return ranked.groups.length;
  }""")
     )
     assert p.locator(".acard").count() == 10
@@ -192,6 +276,25 @@ with sync_playwright() as pw:
         && bad.ban.has("artist one") && bad.adj.some(x=>x.z<0) && !neutral.ban.size;
     }""")
     assert p.evaluate('JSON.parse(localStorage["crate.taste"]).likes.length') == 1
+    events = p.evaluate('JSON.parse(localStorage["crate.learning.v1"]).events')
+    assert len(events) == 1 and events[0]["y"] == 1 and len(events[0]["x"]) == 11
+    p.click("[data-view=library]")
+    p.click("#tasteDNA > summary")
+    assert not p.is_checked("#dnaImplicit")
+    p.check("#dnaPause")
+    assert rating.locator("[data-t=like]").is_disabled()
+    p.uncheck("#dnaPause")
+    p.evaluate("test.clue(1)")
+    assert p.locator("#dnaCount").text_content() == "1"
+    p.check("#dnaImplicit")
+    p.evaluate("test.clue(0); test.clue(1); test.clue(1)")
+    assert p.locator("#dnaCount").text_content() == "2"
+    with p.expect_download() as download:
+        p.click("#dnaExport")
+    profile = json.loads(download.value.path().read_text())
+    assert profile["events"][0]["target"] == [1, 0]
+    p.click("#tasteDNA > summary")
+
     p.click("[data-view=playlist]")
     p.click("[data-pltab=file]")
     p.set_input_files(
@@ -311,7 +414,7 @@ with sync_playwright() as pw:
     p.wait_for_function(
         "document.querySelector('#lastPlaylist').classList.contains('hidden')"
     )
-    # The panel hides at once; the saved sessions and library finish clearing a moment later.
+    p.wait_for_function("document.querySelector('#clearStatus').textContent === 'Library and saved playlists cleared.'")
     p.wait_for_function("document.querySelector('#libStat').textContent.startsWith('No songs yet')")
     p.reload()
     p.click("[data-view=playlist]")
@@ -324,3 +427,41 @@ with sync_playwright() as pw:
     )
     assert not errors, errors
     print("More after resume and clearing sessions passed")
+    p.click("[data-view=search]")
+    p.set_viewport_size({"width": 320, "height": 844})
+    assert p.evaluate("test.depthTest(true)") == [1, 9, "Song 1", True, "Song 6"]
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert p.evaluate("test.depthTest(false)")[:3] == [1, 9, "Song 6"]
+    assert not errors, errors
+    print("Catalog reuse, sixth-track promotion, stable focus and mobile results passed")
+
+    assert p.evaluate("test.votes()") == [2, ["Shared", "Solo"]]
+    scores = p.evaluate("test.quality()")
+    assert scores["neutral"] == scores["unrelated"] == 0, scores
+    assert min(scores["liked"], scores["passed"], scores["positive"]) > 0, scores
+    assert scores["negative"] < 0 and scores["error"] < 1e-9, scores
+    p.locator(".focusOptions button").first.click()
+    p.select_option("#focusTraits select", "1")
+    p.select_option("#focusTraits select", "3")
+    assert p.locator(".focusOptions [aria-pressed=true]").count() == 3
+    assert p.locator("#focusTraits select").is_disabled()
+    p.locator(".focusOptions [aria-pressed=true]").first.click()
+    assert p.locator("#focusTraits select").is_enabled()
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors, errors
+    print("Contextual ratings, focus controls and nearest-song equivalence passed")
+
+    p.reload()
+    p.wait_for_function("!!window.test && !document.querySelector('#tasteDNA').classList.contains('hidden')")
+    p.click("[data-view=library]")
+    p.click("#tasteDNA > summary")
+    assert p.is_checked("#dnaImplicit")
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    p.click("#dnaActivity summary")
+    p.locator("#dnaList button").first.click()
+    p.once("dialog", lambda dialog: dialog.accept())
+    p.click("#dnaReset")
+    assert p.evaluate('JSON.parse(localStorage["crate.learning.v1"]).events.length') == 0
+    assert p.evaluate('JSON.parse(localStorage["crate.taste"]).likes.length') == 0
+    assert not errors, errors
+    print("Adaptive recording, reversal, profile export, pause, reload, deletion and reset passed")

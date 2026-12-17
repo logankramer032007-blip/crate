@@ -333,30 +333,60 @@ button.dig:hover{color:var(--acc)}
 .dside .play{width:46px;min-height:46px}
 button.moreby{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;min-height:30px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600;color:var(--acc);border-color:#4a4060;background:#221d31}
 button.moreby[aria-expanded=true]{background:#332944;border-color:#6d5a99}
-button.moreby:disabled{opacity:.85;cursor:progress}
+button.moreby[aria-busy=true]{opacity:.85}
 .morelist{margin:10px 0 0 36px;border-top:1px solid var(--line)}
 .morelist .hint{padding:10px 0}
+.dheading,.drow .why{overflow-wrap:anywhere}
 @media(max-width:740px){
   .acard.drow{padding:12px}
-  .dmain{gap:10px;flex-wrap:wrap}
+  .dmain{display:grid;grid-template-columns:52px minmax(0,1fr) 44px;gap:6px 10px;align-items:start}
   .drank{display:none}
   .dart{width:52px;height:52px}
-  .dtxt{flex:1 1 calc(100% - 62px)}
-  .dtitle{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .dside{width:100%;justify-content:flex-end;margin-top:-4px}
-  .dside .thumbs{grid-template-columns:36px 36px}
-  .dside .thumbs button{width:36px;min-height:36px}
-  .dside .play{width:42px;min-height:42px}
+  .dtxt,.dside{display:contents}
+  .dheading{grid-column:2;grid-row:1;min-width:0}
+  .dtitle{font-size:16px}
+  .dside .play{grid-column:3;grid-row:1;width:44px;min-height:44px}
+  .dside .thumbs{grid-column:3;grid-row:2;align-self:center;justify-self:end;grid-template-columns:40px 40px}
+  .dmain .srowmeta{grid-row:2;grid-column:1/-1;padding-right:92px;gap:2px 12px;min-width:0}
+  .dmain .why{grid-column:1/-1}
   .morelist{margin-left:0}
+  button.moreby{margin:4px 0 2px;min-height:36px}
 }
-@media(max-width:740px){
-  .dmain{display:grid;grid-template-columns:52px minmax(0,1fr) auto;grid-template-areas:"art txt play" "art txt thumbs";column-gap:10px;row-gap:6px;align-items:start}
-  .dart{grid-area:art}
-  .dtxt{grid-area:txt}
-  .dside{display:contents}
-  .dside .play{grid-area:play;justify-self:end}
-  .dside .thumbs{grid-area:thumbs;align-self:start}
-  .drow .srowmeta{gap:0 10px}
-  button.moreby{margin:4px 0 2px}
+
+#focusTraits{margin:16px 0 4px;padding:14px 0 0;border-top:1px solid var(--line);min-width:0}
+#focusTraits .hint{display:block;margin:4px 0 10px}
+.focusOptions{display:flex;flex-wrap:wrap;gap:7px}
+.focusOptions button,#focusTraits select{font:inherit;font-size:14px;min-height:40px;max-width:100%;padding:6px 13px;border-radius:20px}
+.focusOptions button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#151120}
+.focusOptions button[aria-pressed=true]::before{content:"✓ ";font-weight:700}
+#focusTraits select{margin-top:8px;width:auto;color:var(--ink);background:#211f2c;border:1px solid var(--line)}
+
+/* Optional local recommendation profile */
+#tasteDNA{margin:16px 0;border:1px solid #514764;border-radius:16px;background:linear-gradient(110deg,#29243b,#1e1d27 70%);overflow:hidden}
+#tasteDNA>summary{font-size:17px;min-height:58px;gap:10px;padding:8px 18px}
+#tasteDNA svg{color:var(--acc);flex:none}
+#dnaState,#dnaCount{margin-left:auto;font-size:13px;color:#d2c2fb;font-weight:500}
+.dnaBody{display:grid;grid-template-columns:1fr 1fr;gap:26px;padding:4px 18px 18px}
+.dnaBody>*{min-width:0}
+.dnaBody h3{font-size:17px;letter-spacing:-.025em;margin:8px 0}
+.dnaBody p{margin:4px 0;color:#cac7d7;line-height:1.5}
+.dnaControls label{display:flex;align-items:center;min-height:44px;gap:10px;margin:0;cursor:pointer}
+.dnaControls input{flex:none;width:20px;height:20px;margin:0}
+#tasteDNA ul{list-style:none;padding:0;margin:0}
+#dnaFactors li,#dnaList li{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;border-top:1px solid #ffffff17;padding:7px 0}
+#dnaFactors li:first-child{margin-top:14px}
+#dnaFactors strong{font-size:13px;color:#d6c7ff;flex:none}
+#dnaActivity{margin:0 18px;border-block:1px solid #ffffff20}
+#dnaActivity[open]{padding-bottom:10px}
+#dnaList{max-height:340px;overflow-y:auto}
+#dnaList span{font-size:13px;color:var(--mute);display:block}
+#dnaList button{flex:none;font-size:13px;background:transparent;color:var(--acc)}
+#dnaList button:hover{background:#383049}
+.dnaActions{display:flex;flex-wrap:wrap;gap:8px;padding:14px 18px}
+#dnaReset{color:#ffc0cb}
+@media(max-width:660px){
+  .dnaBody{grid-template-columns:1fr;gap:12px}
+  #tasteDNA>summary,.dnaBody,.dnaActions{padding-inline:13px}
+  #dnaActivity{margin-inline:13px}
+  .dnaActions button{flex:1 1 auto;padding:4px 10px}
 }
-.better{display:inline-block;vertical-align:2px;margin-left:4px;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;color:#181022;background:var(--ok);white-space:nowrap}
