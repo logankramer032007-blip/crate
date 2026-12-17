@@ -579,6 +579,7 @@ document.querySelectorAll("[data-blend]").forEach((b) => b.addEventListener("cli
   renderBlend();
 }));
 document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
+  if (tab !== b.dataset.tab) editPicks();
   tab = b.dataset.tab;
   document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
   document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
@@ -629,6 +630,7 @@ function highlight(i) {
   rows[suggestIndex].scrollIntoView({ block: "nearest" });
 }
 $("libSearch").addEventListener("input", () => {
+  pickRevision++;
   const raw = $("libSearch").value.trim();
   const q = norm(raw);
   clearTimeout(suggestTimer);
@@ -659,7 +661,23 @@ $("libSearch").addEventListener("keydown", (e) => {
   }
 });
 $("libSearch").addEventListener("blur", () => setTimeout(() => $("suggest").classList.add("hidden"), 150));
-// Picking a song adds it to your vibe (up to 5); Find blends them all.
+// Wait for every selected song. A manual search, edit or cancellation
+// invalidates the pending handoff, even if the audio finishes later.
+let pickRevision = 0;
+function editPicks() {
+  pickRevision++;
+  if (finding && findJob?.automatic && !findJob.shown) findJob.cancelled = true;
+}
+$("buildBlend").addEventListener("change", editPicks);
+async function searchAfterPicks(revision, jobs) {
+  const ids = await Promise.all(jobs);
+  if (!ids.every(Boolean) || revision !== pickRevision || !picked.length ||
+      tab !== "lib" || !inView("search") || $("buildBlend").checked || $("libSearch").value.trim()) return;
+  if (finding && findJob?.cancelled) await findRun;
+  if (revision !== pickRevision || !inView("search")) return;
+  if (finding && !findJob?.automatic) return status("Finish the current search, then press Find for your new picks.");
+  findSongs(true);
+}
 const MAX_PICKS = 5;
 let pickJobs = [];
 function chooseSuggestion(c) {
@@ -667,6 +685,7 @@ function chooseSuggestion(c) {
   $("libSearch").value = "";
   clearTimeout(suggestTimer); suggestSeq++;
   if (picked.length + pickJobs.length >= MAX_PICKS) return status(`You can blend up to ${MAX_PICKS} songs. Remove one (✕) to add another.`, true);
+  editPicks();
   const job = { cancelled: false };
   const p = addPick(c, job).catch(e => {
     if (!job.cancelled && !isCancel(e)) status(e.message, true);
@@ -677,7 +696,11 @@ function chooseSuggestion(c) {
   p.job = job;
   pickJobs.push(p);
   renderPicked(c);
-  $("libSearch").focus();
+  if ($("buildBlend").checked) $("libSearch").focus();
+  else {
+    $("libSearch").blur();
+    searchAfterPicks(pickRevision, [...pickJobs]);
+  }
 }
 // Make sure a song is in the library (listening to it if it's new) and return its id.
 async function ensureSong(c, job) {
@@ -693,8 +716,9 @@ async function addPick(c, job) {
   check(job);
   if (!picked.includes(id)) picked.push(id);
   renderPicked();
-  const n = picked.length;
-  status(n === 1 ? `Added "${c.title}". Press Find, or add more songs to fine-tune the vibe.` : `${n} songs in your vibe. Press Find, or keep adding (up to ${MAX_PICKS}).`);
+  if (!finding) status($("buildBlend").checked
+    ? `Added "${c.title}". Add another song or press Find.`
+    : `Added "${c.title}".`);
   return id;
 }
 async function addFromSearch(query, job) {
@@ -707,6 +731,7 @@ async function addFromSearch(query, job) {
 }
 let shownBreakdowns = "";
 function cancelPicks() {
+  editPicks();
   for (const p of pickJobs) p.job.cancelled = true;
   pickJobs = [];
   renderPicked();
@@ -754,14 +779,14 @@ function renderPicked(loading) {
     }
     const x = document.createElement("button");
     x.textContent = "✕"; x.setAttribute("aria-label", `Remove ${s.title}`);
-    x.addEventListener("click", () => { picked = picked.filter((p) => p !== id); pickWeight.delete(id); renderPicked(); });
+    x.addEventListener("click", () => { editPicks(); picked = picked.filter((p) => p !== id); pickWeight.delete(id); renderPicked(); });
     chip.append(x); box.append(chip);
   }
   const findLabel = $("find").querySelector(".findLabel");
   if (findLabel) findLabel.textContent = picked.length > 1 ? `Find songs like these ${picked.length}` : "Find similar songs";
   if (picked.length > 1) {
     const clr = document.createElement("button"); clr.className = "clearpicks"; clr.textContent = "Clear all";
-    clr.addEventListener("click", () => { picked = []; pickWeight.clear(); renderPicked(); });
+    clr.addEventListener("click", () => { editPicks(); picked = []; pickWeight.clear(); renderPicked(); });
     box.append(clr);
   }
   renderBlend(); renderVibes(); renderTrail();
@@ -2560,7 +2585,9 @@ function endProgress(ok) {
   }
 }
 let finding = false, findJob = null, findRun = null;
-$("find").addEventListener("click", async () => {
+$("find").addEventListener("click", () => findSongs(false));
+async function findSongs(automatic) {
+  pickRevision++;
   if (typeof plBusy !== "undefined" && plBusy) return status("The playlist search is still running. Wait for it to finish, or cancel it, first.", true);
   // A new search while one is running replaces it: stop the old one first.
   if (finding && findJob) {
@@ -2572,7 +2599,11 @@ $("find").addEventListener("click", async () => {
   findRun = new Promise((r) => (done = r));
   let target, targets = null, exclude = new Set(), descProfile = null, descTags = [], descYear = null;
   $("sameS").classList.add("hidden"); $("sameList").textContent = "";
-  const job = (findJob = { cancelled: false });
+  const job = (findJob = { cancelled: false, automatic });
+  const find = $("find");
+  find.disabled = true;
+  $("autoNotice").textContent = automatic ? "Finding similar songs…" : "";
+  find.setAttribute("aria-busy","true");
   finding = true; $("cancelFind").classList.remove("hidden");
   startProgress("findStatus", "find");
   let focus = [];
@@ -2674,6 +2705,9 @@ $("find").addEventListener("click", async () => {
     renderResults(state);
     if (!groups.length) throw new Error("No fresh matches yet. Add artists in Library or clear recent lists under Recommendation history.");
     job.shown = true;
+    $("autoNotice").textContent = "";
+    find.disabled = false;
+    find.removeAttribute("aria-busy");
     await deepen(state, job, DISCOVER_HEAR);
     await deepenTop(state, job);
     if (seedIds.length) await sameArtistsDiscover(state, job);
@@ -2689,10 +2723,15 @@ $("find").addEventListener("click", async () => {
     else if (isCancel(e) || job.cancelled) status("Search cancelled. Type a different song whenever you're ready.");
     else status(e.message, true);
   } finally {
-    if (findJob === job) { finding = false; $("cancelFind").classList.add("hidden"); endProgress(job.shown && !job.cancelled); }
+    if (findJob === job) {
+      finding = false; $("cancelFind").classList.add("hidden"); endProgress(job.shown && !job.cancelled);
+      $("autoNotice").textContent = "";
+      find.disabled = false;
+      find.removeAttribute("aria-busy");
+    }
     done();
   }
-});
+}
 // Show the next 10 closest artists, leaving out the ones already shown for this search.
 $("moreArtists").addEventListener("click", async () => {
   if (!lastSearch || finding) return;

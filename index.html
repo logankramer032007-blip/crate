@@ -155,9 +155,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   </div>
 
   <div data-panel="lib">
-    <label for="libSearch">Search for a song <span class="hint">Choose up to 5 songs</span></label>
+    <label for="libSearch">Search for a song <span class="hint">Select a song to start</span></label>
     <input type="search" id="libSearch" role="combobox" aria-autocomplete="list" aria-controls="suggest" aria-expanded="false" placeholder="Search by song title or artist…" autocomplete="off">
     <ul id="suggest" class="hidden" role="listbox"></ul>
+    <label style="display:flex;align-items:center;gap:9px;min-height:42px;margin:4px 0;font-size:14px"><input type="checkbox" id="buildBlend" autocomplete="off" style="width:18px;height:18px;margin:0">Choose up to 5 songs before searching</label>
+    <div id="autoNotice" class="hint" role="status"></div>
     <div id="recentVibes" class="hidden"></div>
     <div id="picked" data-queue></div><button id="stopPick" class="hidden">Cancel analysis</button>
     <div id="blendBox" class="hidden">
@@ -537,6 +539,6 @@ body.hasplayer{padding-bottom:150px}
 
 <script src="learning.js?v=1"></script>
 <script src="dna.js?v=1"></script>
-<script type="module" src="app.js?v=68"></script>
+<script type="module" src="app.js?v=69"></script>
 </body>
 </html>
