@@ -352,3 +352,11 @@ button.moreby[aria-busy=true]{opacity:.85}
   .morelist{margin-left:0}
   button.moreby{margin:4px 0 2px;min-height:36px}
 }
+
+#focusTraits{margin:16px 0 4px;padding:14px 0 0;border-top:1px solid var(--line);min-width:0}
+#focusTraits .hint{display:block;margin:4px 0 10px}
+.focusOptions{display:flex;flex-wrap:wrap;gap:7px}
+.focusOptions button,#focusTraits select{font:inherit;font-size:14px;min-height:40px;max-width:100%;padding:6px 13px;border-radius:20px}
+.focusOptions button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#151120}
+.focusOptions button[aria-pressed=true]::before{content:"✓ ";font-weight:700}
+#focusTraits select{margin-top:8px;width:auto;color:var(--ink);background:#211f2c;border:1px solid var(--line)}
