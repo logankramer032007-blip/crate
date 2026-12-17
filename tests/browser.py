@@ -28,7 +28,28 @@ with sync_playwright() as pw:
             return r.fulfill(
                 content_type="application/javascript",
                 body=(root / "app.js").read_text()
-                + """\nwindow.test={offlinePlaylist(){
+                + """\nwindow.test={async depthTest(pin){
+    let calls=0;
+    const artist=pin?"Pinned":"Automatic", key=primaryArtist(artist);
+    const tracks=Array.from({length:9},(_,i)=>({artist,id:artist+i,title:"Song "+(i+1),emb:new Float32Array([1,0])}));
+    findArtistSongs=async()=>{calls++;return tracks};
+    listenToAll=async list=>{for(const s of list)songs.set(s.id,s);libVersion++};
+    await listenToAll(tracks.slice(0,1));
+    const scorer=s=>({score:s.title==="Song 6"?1:0.8});
+    const exclude=new Set(), recent={tracks:new Set()};
+    const g=groupFor(key,scorer,exclude,recent);
+    const state={groups:[g],scorer,exclude,recent};
+    lastSearch={state};
+    renderResults(state);
+    const button=document.querySelector("#resultList .moreby");
+    if(pin)button.focus();
+    await deepen(state,{},3);
+    await deepenTop(state,{});
+    const kept=document.activeElement===button;
+    const title=g.songs[0].s.title;
+    await toggleMoreBy(state,g);
+    return [calls,g.heard,title,kept,document.querySelector(".morelist .t")?.textContent];
+    },offlinePlaylist(){
     let start=3;
     warmUp=discoverFrom=discoverByListeners=sameArtistPicks=deepen=async()=>[];
     getTraitVecs=async()=>ALL_TRAITS.map(()=>new Float32Array([1,0]));
@@ -311,7 +332,7 @@ with sync_playwright() as pw:
     p.wait_for_function(
         "document.querySelector('#lastPlaylist').classList.contains('hidden')"
     )
-    # The panel hides at once; the saved sessions and library finish clearing a moment later.
+    p.wait_for_function("document.querySelector('#clearStatus').textContent === 'Library and saved playlists cleared.'")
     p.wait_for_function("document.querySelector('#libStat').textContent.startsWith('No songs yet')")
     p.reload()
     p.click("[data-view=playlist]")
@@ -324,3 +345,10 @@ with sync_playwright() as pw:
     )
     assert not errors, errors
     print("More after resume and clearing sessions passed")
+    p.click("[data-view=search]")
+    p.set_viewport_size({"width": 320, "height": 844})
+    assert p.evaluate("test.depthTest(true)") == [1, 9, "Song 1", True, "Song 6"]
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert p.evaluate("test.depthTest(false)")[:3] == [1, 9, "Song 6"]
+    assert not errors, errors
+    print("Catalog reuse, sixth-track promotion, stable focus and mobile results passed")

@@ -42,12 +42,12 @@ function openDB() {
     } catch { res(null); }
   });
 }
-function tx(mode, fn) {
+function tx(mode, fn, strict = false) {
   if (!dbh) return Promise.resolve();
-  return new Promise((res) => {
+  return new Promise((res, reject) => {
     const t = dbh.transaction("songs", mode);
     fn(t.objectStore("songs"));
-    t.oncomplete = res; t.onerror = res; t.onabort = res;
+    t.oncomplete = res; t.onabort = strict ? () => reject(t.error) : res;
   });
 }
 // libVersion goes up whenever the library changes, so anything computed from it knows when to recompute.
@@ -445,16 +445,29 @@ let clearArmed = false;
 $("clearLib").addEventListener("click", async () => {
   if (!clearArmed) {
     clearArmed = true; $("clearLib").textContent = "Click again to clear library and saved playlists";
-    setTimeout(() => { clearArmed = false; $("clearLib").textContent = "Clear library"; }, 4000);
+    $("clearStatus").textContent = "";
+    setTimeout(() => { if (!clearArmed) return; clearArmed = false; $("clearLib").textContent = "Clear library"; }, 4000);
     return;
   }
-  clearArmed = false; $("clearLib").textContent = "Clear library";
-  await clearSessions().catch(sessionError);
-  songs.clear(); picked = []; renderPicked();
-  try { Object.keys(localStorage).filter((k) => /^crate\.(disc|snow)\./.test(k)).forEach((k) => localStorage.removeItem(k)); } catch {}
-  breakdowns.clear(); dzArtistMemo.clear(); dzRelatedMemo.clear(); libVersion++;
-  await tx("readwrite", (st) => st.clear());
-  updateStat();
+  clearArmed = false;
+  const button = $("clearLib");
+  button.disabled = true;
+  button.textContent = "Clearing…";
+  try {
+    await sessionData("readwrite", (lists, index) => { lists.clear(); index.clear(); });
+    await tx("readwrite", st => st.clear(), true);
+    songs.clear(); picked = []; pickWeight.clear(); renderPicked();
+    try { Object.keys(localStorage).filter(k => /^crate\.(disc|snow)\./.test(k)).forEach(k => localStorage.removeItem(k)); } catch {}
+    breakdowns.clear(); dzArtistMemo.clear(); dzRelatedMemo.clear(); libVersion++;
+    await resetClearedSessions();
+    updateStat();
+    $("clearStatus").textContent = "Library and saved playlists cleared.";
+  } catch {
+    $("clearStatus").textContent = "Couldn’t finish clearing. Some data may remain. Please try again.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Clear library";
+  }
 });
 
 /* ---------- picking seed songs ---------- */
@@ -1758,11 +1771,31 @@ $("copyS").addEventListener("click", async () => {
   $("copyS").textContent = "Copied!"; setTimeout(() => ($("copyS").textContent = "Copy list"), 1800);
 });
 // Listen to more songs by each chosen artist, re-ranking their lists as new songs come in.
+// Share one catalog request across the quick pass, both deeper passes and More by.
+// Weak keys keep the cache scoped to the result group. Empty lookups can retry.
+const catalogs = new WeakMap();
+async function catalogFor(g, count) {
+  if (!catalogs.has(g)) catalogs.set(g, findArtistSongs(g.name, Math.max(9, count)).catch(() => []));
+  const request = catalogs.get(g);
+  const list = await request;
+  if (!list.length && catalogs.get(g) === request) catalogs.delete(g);
+  return list.slice(0, count);
+}
+
+function updateGroup(g, fresh, pinned) {
+  const lead = g.songs[0];
+  const changed = lead && lead.s.id !== fresh.songs[0].s.id;
+  g.heard = fresh.heard;
+  g.score = fresh.score;
+  g.fit = fresh.fit;
+  g.alternative = !!(pinned && changed && fresh.songs[0].score > lead.score);
+  g.songs = pinned && changed ? [lead, ...fresh.songs.filter(x => x.s.id !== lead.s.id)] : fresh.songs;
+}
+
 async function deepen(state, job, hear = SONGS_TO_HEAR) {
   const { groups, scorer, exclude } = state;
-  // Look up the next few artists' songs while the current artist is being heard.
-  const lists = new Map();
-  const listFor = (g) => { if (g && !lists.has(g.key)) lists.set(g.key, findArtistSongs(g.name, hear).catch(() => [])); return g && lists.get(g.key); };
+  const owner = state.owner || state;
+  const listFor = g => g && catalogFor(g, hear);
   const todo = groups.filter((g) => g.heard < hear);
   todo.slice(0, 3).forEach(listFor);
   for (let i = 0; i < groups.length; i++) {
@@ -1772,12 +1805,21 @@ async function deepen(state, job, hear = SONGS_TO_HEAR) {
     listFor(todo[todo.indexOf(g) + 3]);
     status(`Listening to more songs by ${g.name} (${i + 1} of ${groups.length})… Your list is ready; this only sharpens it. Cancel to stop here.`);
     const list = await listFor(g);
+    check(job);
     await listenToAll(list, job, { discovered: g.isNew }, (r) => primaryArtist(r.artist) !== g.key);
-    const prev = g.songs[0]?.s.id;
+    check(job);
     const fresh = groupFor(g.key, scorer, exclude, state.recent);
-    if (fresh) Object.assign(g, { songs: fresh.songs, heard: fresh.heard, score: fresh.score, fit: fresh.fit });
-    if (state.markImproved && prev && g.songs[0] && g.songs[0].s.id !== prev) g.improved = true;
-    (state.render || renderResults)(state);
+    const pinned = owner === lastSearch?.state && owner.touched;
+    if (fresh) updateGroup(g, fresh, pinned);
+    if (pinned) {
+      // Preserve focus, open menus and the playing song while background work finishes.
+      if (!g.open) {
+        const row = Array.from($("resultList").children).find(el => el.dataset.key === g.key);
+        const button = row?.querySelector(".moreby");
+        if (button) button.textContent = moreLabel(g);
+      }
+    } else if (state.render) state.render(state);
+    else renderResults(owner);
     updateStat();
   }
 }
@@ -2424,10 +2466,16 @@ function artistLinks(name) {
   const q = encodeURIComponent(name);
   return { apple: `https://music.apple.com/us/search?term=${q}`, spotify: `https://open.spotify.com/search/${q}`, soundcloud: `https://soundcloud.com/search/people?q=${q}`, youtube: `https://music.youtube.com/search?q=${q}` };
 }
-function renderResults(state) {
+function moreLabel(g) {
+  if (g.loading && g.open) return `Listening to ${g.name}…`;
+  if (g.open) return `Hide more by ${g.name}`;
+  return g.alternative ? `Better match · More by ${g.name}` : `More by ${g.name}`;
+}
+function renderResults(state, onlyGroup = null) {
   rememberList(state, "discover", state.groups.flatMap((g) => shownOf(g).map((x) => x.s)));
   const ol = $("resultList");
-  ol.textContent = "";
+  const existing = onlyGroup && Array.from(ol.children).find(el => el.dataset.key === onlyGroup.key);
+  if (!existing) ol.textContent = "";
   const groups = state.groups;
   state.soundLines ||= {};
   $("results").classList.toggle("hidden", !groups.length || !inView("search"));
@@ -2441,6 +2489,7 @@ function renderResults(state) {
   setTimeout(() => { renderFeedback("search"); paintButtons(); }, 0);
   const seeds = (state.seedIds || []).map((id) => songs.get(id)).filter(Boolean);
   groups.forEach((g, gi) => {
+    if (existing && g !== onlyGroup) return;
     const x = g.songs[0];
     if (!x) return;
     const li = document.createElement("li"); li.className = "acard drow"; li.dataset.key = g.key;
@@ -2452,7 +2501,6 @@ function renderResults(state) {
     art.className = "dart";
     const txt = document.createElement("div"); txt.className = "dtxt";
     const t = document.createElement("div"); t.className = "dtitle"; t.textContent = x.s.title;
-    if (g.improved) { const b = document.createElement("span"); b.className = "better"; b.textContent = "Better match found"; t.append(" ", b); }
     const a = document.createElement("div"); a.className = "dartist";
     const nm = document.createElement("strong"); nm.textContent = g.name;
     const rel = ghi === glo ? 1 : (g.score - glo) / (ghi - glo);
@@ -2482,11 +2530,13 @@ function renderResults(state) {
     dig.onclick = () => digFrom(x.s);
     const more = document.createElement("button"); more.className = "moreby";
     more.setAttribute("aria-expanded", String(!!g.open));
-    more.textContent = g.loading ? `Listening to ${g.name}… ${g.loading}` : g.open ? `Hide more by ${g.name}` : `More by ${g.name}`;
-    more.disabled = !!g.loading;
+    more.textContent = moreLabel(g);
+    more.setAttribute("aria-busy", String(!!g.loading));
     more.onclick = () => toggleMoreBy(state, g);
     meta.append(more, linkRow(searchLinks(x.s), "links small"), dig, artistButton(g.key, g.name));
-    txt.append(t, a, why, sound, meta);
+    const heading = document.createElement("div"); heading.className = "dheading";
+    heading.append(t, a);
+    txt.append(heading, why, sound, meta);
     const side = document.createElement("div"); side.className = "dside";
     side.append(thumbs(x.s), playButton(x.s));
     row.append(rank, art, txt, side);
@@ -2495,7 +2545,7 @@ function renderResults(state) {
       const list = document.createElement("ol"); list.className = "slist morelist";
       const rest = g.songs.slice(1);
       if (!rest.length && !g.loading) {
-        const none = document.createElement("li"); none.className = "hint"; none.textContent = `No other songs by ${g.name} fit this vibe closely enough.`; list.append(none);
+        const none = document.createElement("li"); none.className = "hint"; none.textContent = g.loadFailed ? "Couldn’t load tracks. Close and reopen to retry." : `No other songs by ${g.name} fit this vibe closely enough.`; list.append(none);
       }
       const hi = g.songs[0]?.score ?? 0, lo = g.songs.at(-1)?.score ?? 0;
       rest.forEach((y) => {
@@ -2503,7 +2553,7 @@ function renderResults(state) {
         const st = document.createElement("div"); st.className = "stxt";
         const tt = document.createElement("div"); tt.className = "t"; tt.textContent = y.s.title;
         const r2 = hi === lo ? 1 : (y.score - lo) / (hi - lo);
-        const sub = document.createElement("div"); sub.className = "smeta"; sub.textContent = r2 > 0.5 ? "Strong pick" : "Worth a listen";
+        const sub = document.createElement("div"); sub.className = "smeta"; sub.textContent = g.alternative && y === rest[0] ? "Better match" : r2 > 0.5 ? "Strong pick" : "Worth a listen";
         const m2 = document.createElement("div"); m2.className = "srowmeta";
         const dg = document.createElement("button"); dg.className = "linkish dig"; dg.textContent = "Dig from here";
         dg.setAttribute("aria-label", `Dig from ${y.s.title}: search again starting from this song`);
@@ -2516,7 +2566,7 @@ function renderResults(state) {
       });
       li.append(list);
     }
-    ol.append(li);
+    if (existing) existing.replaceWith(li); else ol.append(li);
   });
 }
 // Listen deeper where it pays off. After the quick first pass (3 songs each), the artists whose songs most
@@ -2532,41 +2582,55 @@ function promise(g, state) {
 async function deepenTop(state, job) {
   for (const [n, hear] of DEEP_TIERS) {
     check(job);
-    const top = [...state.groups].sort((a, b) => promise(b, state) - promise(a, state)).slice(0, n).filter((g) => g.heard < hear);
+    const scores = new Map(state.groups.map(g => [g, promise(g, state)]));
+    const top = [...state.groups].sort((a, b) => scores.get(b) - scores.get(a)).slice(0, n).filter((g) => g.heard < hear);
     if (!top.length) continue;
-    await deepen({ ...state, groups: top, render: () => renderResults(state), markImproved: true }, job, hear);
+    await deepen({ ...state, groups: top, owner: state }, job, hear);
   }
   // Keep the order once someone is using the list (playing, rating, scrolling): nothing moves under their thumb.
-  if (state.blend === "each" || state.touched) { renderResults(state); return; }
+  check(job);
+  if (state.blend === "each" || state.touched) return;
   const tune = activeTune();
   state.groups.sort((a, b) => rankOf(b, state.desc, state.scorer.scale, tune) - rankOf(a, state.desc, state.scorer.scale, tune));
   renderResults(state);
 }
 // Anything the person does with the results counts as using the list.
 function touchResults() { const st = lastSearch?.state; if (st && !$("results").classList.contains("hidden")) st.touched = true; }
-["pointerdown", "keydown"].forEach((ev) => $("results").addEventListener(ev, touchResults));
+["pointerdown", "keydown", "focusin"].forEach((ev) => $("results").addEventListener(ev, touchResults));
 ["wheel", "touchmove"].forEach((ev) => window.addEventListener(ev, touchResults, { passive: true }));
 document.addEventListener("click", (e) => { if (e.target.closest?.("#player")) touchResults(); });
 // More by this artist: hear more of their songs only when asked, then show the ones that fit.
 async function toggleMoreBy(state, g) {
-  if (g.open && !g.loading) { g.open = false; renderResults(state); return; }
-  g.open = true;
-  if (g.heard < MORE_HEAR) {
-    const job = { cancelled: false };
-    g.loading = "…"; renderResults(state);
-    try {
-      const list = await findArtistSongs(g.name, MORE_HEAR);
-      const todo = list.filter((r) => !songs.has(r.id) && primaryArtist(r.artist) === g.key);
-      let k = 0;
-      for (const r of todo) { k++; g.loading = `(${k} of ${todo.length})`; if (lastSearch?.state === state) renderResults(state); await listenToAll([r], job, { discovered: g.isNew }); }
-      updateStat();
-    } catch (e) { if (!isCancel(e)) status(`Couldn't load more by ${g.name}.`, true); }
+  state.touched = true;
+  const current = () => lastSearch?.state === state && state.groups.includes(g);
+  const paint = () => {
+    if (!current()) return;
+    const focused = document.activeElement;
+    const restore = focused?.classList.contains("moreby") && focused.closest(".drow")?.dataset.key === g.key;
+    renderResults(state, g);
+    if (restore) $("resultList").children[state.groups.indexOf(g)]?.querySelector(".moreby")?.focus({preventScroll:true});
+  };
+  g.open = !g.open;
+  if (!g.open || g.loading || g.heard >= MORE_HEAR) return paint();
+  g.loadFailed = false;
+  g.loading = true;
+  paint();
+  try {
+    const list = await catalogFor(g, MORE_HEAR);
+    if (!current() || !g.open) return;
+    if (!list.length) throw new Error("Catalog unavailable");
+    await listenToAll(list, { get cancelled() { return !current(); } }, { discovered:g.isNew }, r => primaryArtist(r.artist) !== g.key);
+    if (!current()) return;
     const fresh = groupFor(g.key, state.scorer, state.exclude, state.recent);
-    if (fresh) Object.assign(g, { songs: fresh.songs, heard: Math.max(fresh.heard, MORE_HEAR), score: fresh.score, fit: fresh.fit });
-    else g.heard = MORE_HEAR;
-    g.loading = null;
+    if (fresh) updateGroup(g, fresh, true);
+    updateStat();
+  } catch (e) {
+    if (current() && !isCancel(e)) g.loadFailed = true;
+    if (g.loadFailed) status(`Couldn't load more by ${g.name}. Try again.`, true);
+  } finally {
+    g.loading = false;
+    if (g.open) paint();
   }
-  if (lastSearch?.state === state) renderResults(state);
 }
 /* ---------- the player: 30-second previews, no ads ---------- */
 // Apple's previews are cut around the chorus, so they nearly always have vocals; Deezer's are often a
@@ -3398,14 +3462,13 @@ async function restoreList(id) {
   finally { plBusy = false; }
 }
 $("freshList").onclick = () => runPlaylist(false, playlist);
-async function clearSessions() {
+async function resetClearedSessions() {
   playlist = plState = null;
   savePlaylist();
   for (const k of Object.keys(localStorage)) if (k.startsWith("crate.draft.")) localStorage.removeItem(k);
   for (const id of ["lastPlaylist","plSummary","plResults"]) $(id).classList.add("hidden");
   delete $("plResults").dataset.filled;
   resetPlaylistExtras();
-  await sessionData("readwrite", (lists,index) => { lists.clear(); index.clear(); });
   await refreshSessions();
 }
 
