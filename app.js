@@ -111,7 +111,7 @@ function warmUp() {
   if (!warm) {
     $("modelBar").classList.remove("hidden");
     $("modelText").textContent = "Getting the listening AI ready…";
-    warm = ask("load").then(() => $("modelBar").classList.add("hidden")).catch(error => {
+    warm = ask("load").then(() => { $("modelBar").classList.add("hidden"); keepStorage(); }).catch(error => {
       if (!isCancel(error)) {
         resetAudioWorker();
         throw new Error("Couldn’t load the listening model. Check your connection and try again.");
@@ -4098,3 +4098,26 @@ $("collection").ontoggle = () => { if ($("collection").open) renderCollection();
 $("filterLibrary").oninput = () => { collectionLimit = 20; renderCollection(); };
 $("showSaved").onclick = () => { collectionLimit += 20; renderCollection(); };
 try { renderVibes(); } catch {}
+
+/* ---------- installable app: service worker, install button, keep the downloaded models ---------- */
+// Ask the browser not to clear Crate's saved models and library when space runs low.
+// Only after the model has been downloaded once, so nobody is asked on their first visit.
+function keepStorage() {
+  try { navigator.storage?.persisted?.().then((on) => { if (!on) navigator.storage.persist?.(); }).catch(() => {}); } catch {}
+}
+if ("serviceWorker" in navigator && !navigator.webdriver && (location.protocol === "https:" || location.hostname === "localhost")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); installPrompt = e;
+  $("installApp").classList.remove("hidden");
+});
+$("installApp").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  try { await installPrompt.userChoice; } catch {}
+  installPrompt = null; $("installApp").classList.add("hidden");
+});
+window.addEventListener("appinstalled", () => { installPrompt = null; $("installApp").classList.add("hidden"); keepStorage(); });
+

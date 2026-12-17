@@ -1,0 +1,27 @@
+# Runs Crate's browser tests on every push and pull request, so a change that breaks the site
+# shows a red X on GitHub before anyone notices it on the live page.
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright and Chromium
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Check the JavaScript parses
+        run: |
+          for f in app.js worker.js llm-worker.js sw.js spotify-helper.js; do cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || exit 1; done
+      - name: Run the browser tests
+        run: python tests/browser.py

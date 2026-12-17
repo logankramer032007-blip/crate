@@ -308,3 +308,8 @@ button.dig:hover{color:var(--acc)}
 #sameS .thumbs button{width:40px;min-height:40px;font-size:16px}
 @media(max-width:740px){#sameS .snum{display:none}#sameS .thumbs{grid-template-columns:36px 36px}#sameS .thumbs button{width:36px;min-height:36px}#sameS .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 #sameS .play{width:42px;min-height:42px}@media(max-width:740px){#sameS .play{width:38px;min-height:38px}}
+#installApp{margin-right:8px;border-color:#6d5a99;color:var(--acc);font-weight:600;font-size:14px;min-height:40px;border-radius:999px}
+@media(max-width:740px){#installApp{font-size:13px;padding:0 12px;min-height:38px;margin-right:4px}}
+#installApp:not(.hidden){margin-left:auto}
+#installApp:not(.hidden)~#help{margin-left:0}
+@media(min-width:741px){#installApp:not(.hidden){margin-left:auto}.top:has(#installApp:not(.hidden)) .views{margin-left:auto}}

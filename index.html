@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Crate</title>
 <link rel="icon" href="fallback.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#120f1c">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Crate">
 <meta name="description" content="Find songs that sound like the songs you love. Crate listens to the music itself, right in your browser.">
 <style>@layer legacy {
 :root{color-scheme:dark;--bg:#120f1c;--panel:#1c1829;--line:#2f2a42;--ink:#efecf7;--mute:#a49fba;--acc:#c9b6ff;--hot:#ff7d8e;--ok:#8fe0b6}
@@ -24,7 +30,7 @@ input[type=text],input[type=search],input[type=url],textarea,select{width:100%;b
 label{display:block;font-weight:600;margin:0 0 6px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 }</style>
-<link rel="stylesheet" href="design.css?v=61">
+<link rel="stylesheet" href="design.css?v=62">
 </head>
 <body>
 
@@ -42,7 +48,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
   <button role="tab" aria-selected="false" data-view="playlist">Playlists</button>
   <button role="tab" aria-selected="false" data-view="radar">New releases</button>
 <button role="tab" aria-selected="false" data-view="library">Library</button></nav>
-<button id="help" aria-label="How Crate works">How it works</button>
+<button id="installApp" class="hidden" aria-label="Install Crate as an app">Install app</button><button id="help" aria-label="How Crate works">How it works</button>
 </div></header>
 <dialog id="guide"><form method="dialog"><button aria-label="Close help">✕</button></form>
 <h2>How Crate works</h2>
@@ -502,6 +508,6 @@ body.hasplayer{padding-bottom:150px}
 </div>
 <dialog id="upNext"><form method="dialog"><button aria-label="Close queue">✕</button></form><h2>Play queue</h2><ol></ol></dialog>
 
-<script type="module" src="app.js?v=63"></script>
+<script type="module" src="app.js?v=64"></script>
 </body>
 </html>
