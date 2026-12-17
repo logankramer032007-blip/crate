@@ -55,7 +55,11 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <h3>1. Start with music you love</h3><p>Choose up to five songs to blend their sound, upload audio or describe a mood. Type “audius: house” to search Audius alone.</p>
 <h3>2. Choose what matters</h3><p>Set an artist size using Deezer fan counts. Adjust the other sliders to influence ranking, or check No preference to ignore a slider.</p>
 <h3>3. Listen and refine</h3><p>Explore up to ten artists, preview songs and rate your picks. Add feedback to guide the next list. Manage your saved taste in Library.</p>
-<h3>On this device</h3><p>Crate analyzes audio locally. First use can download hundreds of megabytes of AI files. Explanations may need another 500 MB. Searches and playlist links use external music services. Your library and preferences stay in this browser.</p></dialog>
+<h3>On this device</h3><p>Crate analyzes audio locally by default. First use can download hundreds of megabytes of AI files. Explanations may need another 500 MB. Searches and playlist links use external music services. Your library and preferences stay in this browser.</p>
+<details><summary>Optional analysis server</summary>
+<p>Only connect a server you trust. Crate will send sound patterns from catalog previews to that server. These patterns can reveal the music. Uploaded files, descriptions and ratings stay local. If the server fails, this device takes over. Leave blank for local analysis.</p>
+<form id="cloudForm"><label>Crate server URL <input id="cloudURL" type="url" placeholder="https://your-space.hf.space"></label>
+<button>Save</button><p id="cloudState" role="status"></p></form></details></dialog>
 <div class="wrap"><div class="hidden" role="status" id="modelBar" ><span id="modelText"></span><div class="track"><div class="fill" id="modelFill"></div></div></div>
 </div>
 
@@ -540,6 +544,6 @@ body.hasplayer{padding-bottom:150px}
 
 <script src="learning.js?v=1"></script>
 <script src="dna.js?v=1"></script>
-<script type="module" src="app.js?v=70"></script>
+<script type="module" src="app.js?v=71"></script>
 </body>
 </html>

@@ -7,6 +7,23 @@ from playwright.sync_api import sync_playwright
 root = Path(__file__).resolve().parents[1]
 origin = "http://localhost:3000/"
 hooks = """
+window.parity = async () => {
+  const v = (await getTraitVecs())[0];
+  const calls = [];
+  ask = async type => {
+    worker = {terminate() {}}; calls.push(type);
+    if (type === "remote") throw Error("offline");
+    return v;
+  };
+  cloud = "https://example.invalid";
+  const chunks = n => [new Float32Array([n])];
+  await embedChunks(chunks(1));
+  await embedChunks(chunks(2), true);
+  await textVector("slow blue midnight");
+  await embedChunks(chunks(1));
+  await embedChunks(chunks(3), true);
+  return calls;
+};
 window.mobileTest = async () => {
   const vecs = await getTraitVecs();
   const seed = {id:"seed",title:"Seed",artist:"Artist",source:"file",emb:vecs[0]};
@@ -48,6 +65,12 @@ with sync_playwright() as pw:
     page.route("**/*",route)
     page.goto(origin)
     page.wait_for_selector("#tasteDNA:not(.hidden)",state="attached")
+    assert page.evaluate("parity()") == ["load","audio","remote","audio","text","load","audio"]
+    page.reload()
+    page.wait_for_function("typeof parity === 'function'")
+    assert page.evaluate("parity()") == []
+    page.reload()
+    page.wait_for_function("typeof mobileTest === 'function'")
     assert page.evaluate("mobileTest()") == [True,136,True,1,0]
     assert page.evaluate("localStorage.getItem('crate.audioInFlight')") is None
     page.reload()

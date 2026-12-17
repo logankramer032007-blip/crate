@@ -91,7 +91,7 @@ const fileProgress = new Map();
 function getWorker() {
   if (lite) throw new Error("Open full Crate for audio analysis.");
   if (worker) return worker;
-  worker = new Worker(phoneMode ? "worker.js?v=49&mobile=1" : "worker.js?v=49", { type: "module" });
+  worker = new Worker(phoneMode ? "worker.js?v=50&mobile=1" : "worker.js?v=50", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -150,6 +150,50 @@ function resetAudioWorker() {
   $("modelBar").classList.add("hidden");
 }
 
+// Phone tasks share one queue. Drop the old WASM heap before switching
+// encoders, including when a search moves back from text to audio.
+let encoder = null;
+function selectEncoder(kind) {
+  if (phoneMode && encoder !== kind) {
+    if (worker) resetAudioWorker();
+    encoder = kind;
+  }
+}
+
+// Cache exact model inputs only. No audio, titles or search strings on disk.
+// Bump this namespace whenever preprocessing, weights or pooling change.
+const fingerprintStore = "crate-clap-q8-v1";
+async function fingerprint(kind, inputs, compute) {
+  let cache, key;
+  try {
+    const hash = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      n => n.toString(16).padStart(2,"0")).join("");
+    const hashes = [];
+    for (const bytes of inputs) hashes.push(await hash(bytes));
+    key = new URL("./.fingerprints/" + kind + "/" + hashes.join("-"), location.href).href;
+    cache = await caches.open(fingerprintStore);
+    const hit = await cache.match(key);
+    if (hit) {
+      const v = new Float32Array(await hit.arrayBuffer());
+      if (v.length === 512 && Math.abs(dot(v,v)-1) < .001) return v;
+    }
+  } catch {} // Private browsing or storage pressure must not block analysis.
+  const v = await compute();
+  if (cache && v?.length === 512) try {
+    await cache.put(key, new Response(v));
+    const keys = await cache.keys();
+    if (keys.length > 512) await Promise.all(keys.slice(0,64).map(k => cache.delete(k)));
+  } catch {}
+  return v;
+}
+function textVector(text) {
+  const run = () => fingerprint("text", [new TextEncoder().encode(text)], () => {
+    selectEncoder("text");
+    return ask("text", {text});
+  });
+  return phoneMode ? phoneTask(run) : run();
+}
+
 /* ---------- audio ---------- */
 async function decodeMono(arrayBuffer) {
   const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(arrayBuffer);
@@ -169,16 +213,50 @@ async function decodeToChunks(arrayBuffer) {
     return mono.slice(start, start + CHUNK);
   });
 }
-async function embedAudio(arrayBuffer) {
-  const run = async () => embedChunks(await decodeToChunks(arrayBuffer));
+function serverOrigin(value) {
+  if (!value) return "";
+  const u = new URL(value);
+  if (u.protocol !== "https:" || u.username || u.password || u.pathname !== "/" || u.search || u.hash)
+    throw new Error("Use an HTTPS origin without a path or credentials.");
+  return u.origin;
+}
+let cloud = "", retryCloud = 0;
+try { cloud = serverOrigin(localStorage.getItem("crate.server")); } catch {}
+$("cloudURL").value = cloud;
+$("cloudForm").onsubmit = e => {
+  e.preventDefault();
+  try {
+    const next = serverOrigin($("cloudURL").value.trim());
+    localStorage.setItem("crate.server", next);
+    cloud = next;
+    retryCloud = 0;
+    $("cloudState").textContent = cloud ? "Catalog analysis enabled at " + cloud : "Local analysis enabled.";
+  } catch (err) { $("cloudState").textContent = err.message; }
+};
+async function embedAudio(arrayBuffer, catalog = false) {
+  const run = async () => embedChunks(await decodeToChunks(arrayBuffer), catalog);
   return phoneMode ? phoneTask(run) : run();
 }
 // One clip at a time through the audio AI, in the order asked, even when several searches steps run at once.
 let embedQueue = Promise.resolve();
-function embedChunks(chunks) {
+function embedChunks(chunks, catalog = false) {
   const run = embedQueue.then(async () => {
-    await warmUp();
-    return ask("audio", { chunks }, chunks.map(c => c.buffer));
+    return fingerprint("audio", chunks, async () => {
+      if (catalog && cloud && Date.now() >= retryCloud) {
+        selectEncoder("audio");
+        try {
+          // Keep the arrays here so a failed request can retry locally.
+          return await ask("remote", { chunks, origin: cloud });
+        } catch (e) {
+          if (isCancel(e)) throw e;
+          retryCloud = Date.now() + 120000;
+          $("cloudState").textContent = "Server unavailable. Using this device for now.";
+        }
+      }
+      selectEncoder("audio");
+      await warmUp();
+      return ask("audio", { chunks }, chunks.map(c => c.buffer));
+    });
   });
   embedQueue = run.catch(() => {});
   return run;
@@ -374,7 +452,7 @@ $("addArtists").addEventListener("click", async () => {
         try {
           const res = await fetch(r.previewUrl);
           if (!res.ok) throw new Error(`preview unavailable (${res.status})`);
-          const emb = await embedAudio(await res.arrayBuffer());
+          const emb = await embedAudio(await res.arrayBuffer(), true);
           await saveSong({ ...r, emb });
           added++;
           updateStat();
@@ -478,6 +556,7 @@ $("clearLib").addEventListener("click", async () => {
   try {
     await sessionData("readwrite", (lists, index) => { lists.clear(); index.clear(); });
     await tx("readwrite", st => st.clear(), true);
+    try { await caches.delete(fingerprintStore); } catch {}
     songs.clear(); picked = []; pickWeight.clear(); renderPicked();
     try { Object.keys(localStorage).filter(k => /^crate\.(disc|snow)\./.test(k)).forEach(k => localStorage.removeItem(k)); } catch {}
     breakdowns.clear(); dzArtistMemo.clear(); dzRelatedMemo.clear(); libVersion++;
@@ -950,7 +1029,7 @@ const projections = new WeakMap();
 function traitProjection(emb, vecs) {
   const hit = projections.get(emb);
   if (hit?.vecs === vecs) return hit.raw;
-  const raw = (phoneMode ? Float32Array : Float64Array).from(vecs, tv => dot(emb, tv));
+  const raw = Float64Array.from(vecs, tv => dot(emb, tv));
   projections.set(emb, {vecs, raw});
   return raw;
 }
@@ -967,6 +1046,10 @@ function profileOf(emb, vecs, stats) {
 }
 
 // Measured straight from the audio: tempo, loudness, how much it swings between quiet and loud.
+function measureBuffer(buf) {
+  const run = async () => measureAudio(await decodeMono(buf));
+  return phoneMode ? phoneTask(run) : run();
+}
 function measureAudio(mono) {
   const hop = 512, win = 1024, fps = SR / hop;
   const frames = Math.max(0, Math.floor((mono.length - win) / hop));
@@ -1046,7 +1129,7 @@ function listenTo(r, job, extra = {}, ready = null) {
     const chunks = await (ready || prepareAudio(r));
     check(job);
     if (!chunks) return null;
-    const emb = await embedChunks(chunks);
+    const emb = await embedChunks(chunks, r.source !== "file");
     check(job);
     const s = { ...r, ...extra, emb };
     await saveSong(s);
@@ -1252,12 +1335,12 @@ async function secondOpinion(s) {
     else {
       const r = await jsonp(`https://api.deezer.com/search/track?q=${encodeURIComponent(`${s.title} ${primaryArtist(s.artist)}`)}&limit=5&output=jsonp`);
       dz = (r.data || []).find((t) => songKey(fromDeezer(t)) === songKey(s)) || null;
-      if (dz?.preview) { const buf = await fetchPreview(fromDeezer(dz)); if (buf) out.emb = await embedAudio(buf); }
+      if (dz?.preview) { const buf = await fetchPreview(fromDeezer(dz)); if (buf) out.emb = await embedAudio(buf, true); }
     }
     if (dz) { const t = await jsonp(`https://api.deezer.com/track/${dz.id}?output=jsonp`); if (t?.bpm > 40) out.bpm = Math.round(t.bpm); }
     if (String(s.id).startsWith("dz:")) {
       const a = (await appleMatches(s)).find((x) => x.previewUrl);
-      if (a) { const buf = await fetchPreview(fromApple(a)); if (buf) out.emb = await embedAudio(buf); }
+      if (a) { const buf = await fetchPreview(fromApple(a)); if (buf) out.emb = await embedAudio(buf, true); }
     }
   } catch (e) { if (isCancel(e)) throw e; }
   return out;
@@ -1341,7 +1424,7 @@ function describeSong(id, audioSource) {
     let s = songs.get(id);
     if (!s) throw new Error("Song not found");
     // Hear a second clip of the song (when the other catalog has it) and fetch its real tempo.
-    if (!phoneMode && !s.twoClips && s.source !== "file") {
+    if (!s.twoClips && s.source !== "file") {
       const second = await secondOpinion(s);
       s = { ...s, twoClips: true, bpm: second.bpm || s.bpm || null };
       if (second.emb) { s.emb = average([s.emb, second.emb]); }
@@ -1352,10 +1435,10 @@ function describeSong(id, audioSource) {
     const stats = traitStats(vecs);
     const profile = profileOf(s.emb, vecs, stats);
     let m = s.measure || null;
-    if (!m && !phoneMode) {
+    if (!m) {
       try {
         const buf = audioSource ? await audioSource.arrayBuffer() : await fetchPreview(s);
-        if (buf) m = measureAudio(await decodeMono(buf));
+        if (buf) m = await measureBuffer(buf);
       } catch {}
     }
     if (s.source !== "file") s = await songMeta(s);
@@ -2783,7 +2866,7 @@ async function findSongs(automatic) {
         status("Reading your file closely…");
         const vecs = await getTraitVecs();
         descProfile = profileOf(target, vecs, traitStats(vecs));
-        let m = null; if (!phoneMode) try { m = measureAudio(await decodeMono(await seedFile.arrayBuffer())); } catch {}
+        let m = null; try { m = await measureBuffer(await seedFile.arrayBuffer()); } catch {}
         showFileBreakdown({ ...composeBreakdown({ title: seedFile.name.replace(/\.[^.]+$/, ""), artist: "your file" }, descProfile, m), profile: descProfile, title: seedFile.name, artist: "your file" });
       } catch (e) { if (isCancel(e)) throw e; }
       check(job);
@@ -2791,12 +2874,13 @@ async function findSongs(automatic) {
       const text = $("desc").value.trim();
       if (!text) throw new Error("Describe the sound you're after.");
       status("Reading your description…");
-      if (phoneMode) {
+      try { target = await textVector(text); } catch (error) {
+        if (!phoneMode || isCancel(error)) throw error;
         const ids = traitsForWords(text.toLowerCase());
         if (!ids.length) throw new Error("On mobile, try a specific musical quality like jazz, acoustic guitar or dreamy vocals.");
         const vecs = await getTraitVecs();
         target = average(ids.map(i => vecs[i]));
-      } else target = await ask("text", { text });
+      }
       check(job);
     }
     const seedKeys = new Set(tab === "lib" ? picked.map((id) => primaryArtist(songs.get(id).artist)) : []);
@@ -2810,7 +2894,7 @@ async function findSongs(automatic) {
       const sentence = [...focus.map(i => ALL_TRAITS[i].p), descYear && g.length ? `${Math.floor(descYear / 10) * 10}s ${g.join(", ")}` : g.join(", "),
         ...descWeights(descProfile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
       let textEmb = null;
-      if (!phoneMode) try { status("Matching songs against the written description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
+      try { status("Matching songs against the written description…"); textEmb = await textVector(sentence); } catch (e) { if (isCancel(e)) throw e; }
       check(job);
       desc = { vecs, focus, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, tune: activeTune() };
     }
@@ -4016,7 +4100,7 @@ async function findForPlaylist(state, job) {
   const g = nameTags(state.d.tags, 3);
   const sentence = [g.join(", "), ...descWeights(state.d.profile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
   let textEmb = null;
-  if (!phoneMode) try { plStatus("Matching songs against the playlist's description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
+  try { plStatus("Matching songs against the playlist's description…"); textEmb = await textVector(sentence); } catch (e) { if (isCancel(e)) throw e; }
   check(job);
   state.desc = { vecs, weights: withTaste(descWeights(state.d.profile, state.d.tags.length > 0)), textEmb, tags: state.d.tags, year: null, many: true, producers: pr.links, listeners: lb, tune: activeTune() };
   const pick = () => pickArtists(state.target, state.exclude, state.seedKeys, lvl, state.desc, state.skip, PL_SHOW, state.targets, job);
@@ -4230,9 +4314,9 @@ async function readFeedback(text, shown) {
     if (!idx.length) {
       // Unusual wording: fall back to the listening AI, but only when it's very sure.
       const phrase = c.replace(/\b(too|much|many|not enough|enough|needs?|wanted|want|more|less|fewer|no|not|don'?t|didn'?t|the|songs?|a lot of|lots? of|very|so|really|kind of|kinda|i|it|was|were|is|are)\b/g, " ").replace(/\s+/g, " ").trim();
-      if (!phoneMode && phrase.length > 2) {
+      if (phrase.length > 2) {
         try {
-          const emb = await ask("text", { text: phrase });
+          const emb = await textVector(phrase);
           const vecs = await getTraitVecs();
           const sims = vecs.map((v) => dot(v, emb));
           const mean = sims.reduce((a, b) => a + b, 0) / sims.length;
@@ -4621,7 +4705,7 @@ if (lite) {
   const a = document.createElement("a"); a.href = "./"; a.textContent = "Open full Crate";
   $("mobileInfo").append(a);
 } else if (phoneMode) {
-  $("mobileInfo").replaceChildren("Mobile mode uses one audio model. ");
+  $("mobileInfo").replaceChildren("Full matching · One model at a time. ");
   const a = document.createElement("a"); a.href = "?lite=1"; a.textContent = "Use light mode";
   $("mobileInfo").append(a);
   $("desc").placeholder = "Try dreamy vocals, piano, jazz or heavy bass";
