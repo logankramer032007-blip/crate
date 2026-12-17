@@ -163,27 +163,47 @@ function selectEncoder(kind) {
 // Cache exact model inputs only. No audio, titles or search strings on disk.
 // Bump this namespace whenever preprocessing, weights or pooling change.
 const fingerprintStore = "crate-clap-q8-v1";
+let fingerprintDB;
+function cachedVector(operation, key, vector) {
+  fingerprintDB ||= new Promise((resolve,reject) => {
+    const req = indexedDB.open(fingerprintStore, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("vectors").createIndex("created","created");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return fingerprintDB.then(db => new Promise((resolve,reject) => {
+    const tx = db.transaction("vectors", operation === "get" ? "readonly" : "readwrite");
+    const store = tx.objectStore("vectors");
+    let read;
+    if (operation === "get") read = store.get(key);
+    else if (operation === "clear") store.clear();
+    else {
+      store.put({vector, created:Date.now()}, key);
+      const count = store.count();
+      count.onsuccess = () => {
+        if (count.result > 512) {
+          const keys = store.index("created").getAllKeys(null, 64);
+          keys.onsuccess = () => keys.result.forEach(k => store.delete(k));
+        }
+      };
+    }
+    tx.oncomplete = () => resolve(read?.result?.vector);
+    tx.onabort = () => reject(tx.error);
+  }));
+}
 async function fingerprint(kind, inputs, compute) {
-  let cache, key;
+  let key;
   try {
     const hash = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
       n => n.toString(16).padStart(2,"0")).join("");
     const hashes = [];
     for (const bytes of inputs) hashes.push(await hash(bytes));
-    key = new URL("./.fingerprints/" + kind + "/" + hashes.join("-"), location.href).href;
-    cache = await caches.open(fingerprintStore);
-    const hit = await cache.match(key);
-    if (hit) {
-      const v = new Float32Array(await hit.arrayBuffer());
-      if (v.length === 512 && Math.abs(dot(v,v)-1) < .001) return v;
-    }
+    key = kind + "/" + hashes.join("-");
+    const v = await cachedVector("get", key);
+    if (v?.length === 512 && Math.abs(dot(v,v)-1) < .001) return v;
   } catch {} // Private browsing or storage pressure must not block analysis.
   const v = await compute();
-  if (cache && v?.length === 512) try {
-    await cache.put(key, new Response(v));
-    const keys = await cache.keys();
-    if (keys.length > 512) await Promise.all(keys.slice(0,64).map(k => cache.delete(k)));
-  } catch {}
+  if (key && v?.length === 512) try { await cachedVector("put", key, v); } catch {}
   return v;
 }
 function textVector(text) {
@@ -556,7 +576,7 @@ $("clearLib").addEventListener("click", async () => {
   try {
     await sessionData("readwrite", (lists, index) => { lists.clear(); index.clear(); });
     await tx("readwrite", st => st.clear(), true);
-    try { await caches.delete(fingerprintStore); } catch {}
+    try { await cachedVector("clear"); } catch {}
     songs.clear(); picked = []; pickWeight.clear(); renderPicked();
     try { Object.keys(localStorage).filter(k => /^crate\.(disc|snow)\./.test(k)).forEach(k => localStorage.removeItem(k)); } catch {}
     breakdowns.clear(); dzArtistMemo.clear(); dzRelatedMemo.clear(); libVersion++;
