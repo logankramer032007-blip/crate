@@ -267,3 +267,44 @@ button.hideArtist:hover{color:var(--ink)}
   .srow .services[open]{flex-basis:100%}
 }
 @media(max-width:580px){.rhead .findrow .playall{flex-basis:100%}}
+
+/* Discover: blend style, lean, recent vibes, dig trail, more from your artists */
+#blendBox{margin-top:14px}
+.blendhead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:8px}
+#blendLabel{font-weight:600;font-size:14px}
+#blendHint{font-size:13px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;background:#14131a;border:1px solid var(--line);border-radius:12px}
+.seg button{min-height:40px;border:0;background:transparent;color:var(--mute);border-radius:9px;font-size:14px;font-weight:600;padding:0 6px}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-checked=true]{background:#332944;color:var(--ink);box-shadow:inset 0 0 0 1px #6d5a99}
+#picked .lean{color:var(--mute);font-size:17px;width:34px;padding:0}
+#picked .lean[aria-pressed=true]{color:#ffd37a}
+#picked span.leaned{box-shadow:inset 0 0 0 1px #ffd37a66}
+#recentVibes{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+#recentVibes .pickhead{flex-basis:100%;font-size:13px;color:var(--mute)}
+#recentVibes .vibe{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:4px 12px 4px 4px;border-radius:10px;font-size:14px;font-weight:500;max-width:100%;text-align:left}
+#recentVibes .vibe img{width:32px;height:32px;border-radius:6px;object-fit:cover;flex:none}
+#recentVibes .vibe:not(:has(img)){padding-left:12px}
+#digTrail{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:14px;padding:10px 12px;border:1px dashed #4a4060;border-radius:12px;font-size:13px}
+#digTrail .triallab{color:var(--mute);font-weight:600;margin-right:2px}
+#digTrail .crumb{min-height:30px;padding:0 10px;border-radius:999px;font-size:13px;font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#digTrail .crumb.now{display:inline-flex;align-items:center;background:#332944;color:var(--ink);border:1px solid #6d5a99}
+#digTrail .arrow{color:var(--mute)}
+#digTrail .cleartrail{margin-left:auto;font-size:13px;color:var(--mute);min-height:30px}
+button.dig{font-size:13px;color:var(--mute);min-height:28px;padding:0;border:0;background:none;text-decoration:underline;text-decoration-color:#ffffff33;text-underline-offset:3px}
+button.dig:hover{color:var(--acc)}
+#sameS{margin-top:6px}
+@media(max-width:740px){
+  .seg button{font-size:12.5px;min-height:44px;line-height:1.15}
+  #digTrail .cleartrail{margin-left:0}
+}
+#digTrail .cleartrail,#picked .clearpicks{text-decoration:none}
+#digTrail .cleartrail{border:0;background:none;padding:0 4px}
+#sameS .plrow{border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:8px 0;margin:0;gap:12px;flex-wrap:nowrap}
+#sameS .plrow:last-child{border-bottom:0}
+#sameS .plrow .stxt{flex:1 1 auto;min-width:0}
+#sameS .art.sm{width:44px;height:44px}
+#sameS .thumbs{grid-template-columns:40px 40px}
+#sameS .thumbs button{width:40px;min-height:40px;font-size:16px}
+@media(max-width:740px){#sameS .snum{display:none}#sameS .thumbs{grid-template-columns:36px 36px}#sameS .thumbs button{width:36px;min-height:36px}#sameS .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+#sameS .play{width:42px;min-height:42px}@media(max-width:740px){#sameS .play{width:38px;min-height:38px}}
