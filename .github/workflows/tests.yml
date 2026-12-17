@@ -24,4 +24,11 @@ jobs:
         run: |
           for f in app.js worker.js llm-worker.js sw.js spotify-helper.js; do cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || exit 1; done
       - name: Run the browser tests
-        run: python tests/browser.py
+        run: |
+          set -o pipefail
+          python tests/browser.py 2>&1 | tee test-output.txt || {
+            # Show the end of the failure as an annotation on the run page.
+            msg=$(tail -n 25 test-output.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=Browser tests failed::$msg"
+            exit 1
+          }
