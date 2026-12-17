@@ -314,6 +314,8 @@ with sync_playwright() as pw:
     p.reload()
     p.click("[data-view=playlist]")
     p.wait_for_function("!!window.test")
+    # Saved sessions load asynchronously after a reload; wait for that before checking.
+    p.wait_for_function("document.querySelector('#lastPlaylist').classList.contains('hidden')")
     assert not p.locator("#lastPlaylist").is_visible()
     assert not p.evaluate(
         "Object.keys(localStorage).some(k=>k.startsWith('crate.draft.'))"
