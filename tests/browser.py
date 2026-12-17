@@ -311,6 +311,8 @@ with sync_playwright() as pw:
     p.wait_for_function(
         "document.querySelector('#lastPlaylist').classList.contains('hidden')"
     )
+    # The panel hides at once; the saved sessions and library finish clearing a moment later.
+    p.wait_for_function("document.querySelector('#libStat').textContent.startsWith('No songs yet')")
     p.reload()
     p.click("[data-view=playlist]")
     p.wait_for_function("!!window.test")
