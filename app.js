@@ -3,6 +3,10 @@ function inView(name) {
   return document.querySelector("[data-view][aria-selected=true]").dataset.view === name;
 }
 const $ = (id) => document.getElementById(id);
+// Safari, iOS in-app browsers and iPads requesting desktop sites share
+// WebKit's process memory budget. Do not use viewport width as a proxy.
+const phoneMode = /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
 const MODEL_ID = "Xenova/larger_clap_music_and_speech";
 const SR = 48000, CHUNK = 480000; // the model listens to 10-second clips at 48 kHz
 
@@ -62,7 +66,19 @@ function songByKey(c) {
 async function loadAll() {
   if (!dbh) return;
   await new Promise((res) => {
-    const r = dbh.transaction("songs").objectStore("songs").getAll();
+    const store = dbh.transaction("songs").objectStore("songs");
+    if (phoneMode) {
+      const cursor = store.openCursor();
+      cursor.onerror = () => res();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) { libVersion++; res(); return; }
+        songs.set(row.key, row.value);
+        row.continue();
+      };
+      return;
+    }
+    const r = store.getAll();
     r.onsuccess = () => { for (const s of r.result) songs.set(s.id, s); libVersion++; res(); };
     r.onerror = res;
   });
@@ -73,8 +89,9 @@ let worker = null, nextId = 1;
 const pending = new Map();
 const fileProgress = new Map();
 function getWorker() {
+  if (lite) throw new Error("Open full Crate for audio analysis.");
   if (worker) return worker;
-  worker = new Worker("worker.js?v=48", { type: "module" });
+  worker = new Worker(phoneMode ? "worker.js?v=49&mobile=1" : "worker.js?v=49", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -136,6 +153,7 @@ function resetAudioWorker() {
 /* ---------- audio ---------- */
 async function decodeMono(arrayBuffer) {
   const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(arrayBuffer);
+  if (buf.numberOfChannels === 1) return buf.getChannelData(0).slice();
   const n = buf.length, mono = new Float32Array(n);
   for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels; }
   return mono;
@@ -152,12 +170,16 @@ async function decodeToChunks(arrayBuffer) {
   });
 }
 async function embedAudio(arrayBuffer) {
-  return embedChunks(await decodeToChunks(arrayBuffer));
+  const run = async () => embedChunks(await decodeToChunks(arrayBuffer));
+  return phoneMode ? phoneTask(run) : run();
 }
 // One clip at a time through the audio AI, in the order asked, even when several searches steps run at once.
 let embedQueue = Promise.resolve();
 function embedChunks(chunks) {
-  const run = embedQueue.then(async () => { await warmUp(); return ask("audio", { chunks }, chunks.map((c) => c.buffer)); });
+  const run = embedQueue.then(async () => {
+    await warmUp();
+    return ask("audio", { chunks }, chunks.map(c => c.buffer));
+  });
   embedQueue = run.catch(() => {});
   return run;
 }
@@ -631,6 +653,7 @@ function highlight(i) {
 }
 $("libSearch").addEventListener("input", () => {
   pickRevision++;
+  if (lite) lightRun++;
   const raw = $("libSearch").value.trim();
   const q = norm(raw);
   clearTimeout(suggestTimer);
@@ -681,6 +704,7 @@ async function searchAfterPicks(revision, jobs) {
 const MAX_PICKS = 5;
 let pickJobs = [];
 function chooseSuggestion(c) {
+  if (lite) return lightSearch(c);
   $("suggest").classList.add("hidden");
   $("libSearch").value = "";
   clearTimeout(suggestTimer); suggestSeq++;
@@ -879,6 +903,19 @@ function getTraitVecs() {
 }
 async function loadTraitVecs() {
   if (traitVecs) return traitVecs;
+  if (phoneMode) {
+    // The same vocabulary, tokenizer and quantized CLAP text encoder as
+    // worker.js. Static vectors avoid a second ONNX model on phones.
+    const res = await fetch("phone-traits.json");
+    if (!res.ok) throw new Error("Could not load musical qualities. Check your connection.");
+    const {prompts,vecs} = await res.json();
+    if (vecs.length !== ALL_TRAITS.length || ALL_TRAITS.some((t,i) => prompts[i] !== t.p))
+      throw new Error("Musical qualities changed. Reload Crate.");
+    const vectors = vecs.map(fromB64);
+    if (!vectors.every(v => v.length === 512 && v.every(Number.isFinite)))
+      throw new Error("Could not read musical qualities. Reload Crate.");
+    return traitVecs = vectors;
+  }
   try {
     const saved = JSON.parse(localStorage.getItem("crate.traits") || "null");
     if (saved && saved.v === VOCAB_VERSION) return (traitVecs = saved.vecs.map(fromB64));
@@ -913,7 +950,7 @@ const projections = new WeakMap();
 function traitProjection(emb, vecs) {
   const hit = projections.get(emb);
   if (hit?.vecs === vecs) return hit.raw;
-  const raw = Float64Array.from(vecs, tv => dot(emb, tv));
+  const raw = (phoneMode ? Float32Array : Float64Array).from(vecs, tv => dot(emb, tv));
   projections.set(emb, {vecs, raw});
   return raw;
 }
@@ -1004,7 +1041,8 @@ async function prepareAudio(r) {
 }
 function listenTo(r, job, extra = {}, ready = null) {
   if (listening.has(r.id)) return listening.get(r.id);
-  const p = (async () => {
+  const analyze = async () => {
+    check(job);
     const chunks = await (ready || prepareAudio(r));
     check(job);
     if (!chunks) return null;
@@ -1016,18 +1054,105 @@ function listenTo(r, job, extra = {}, ready = null) {
     const name = artistHead(r.artist), key = primaryArtist(r.artist);
     if (extra.discovered && !mbCache[key] && !mbWarm.has(key) && mbWarm.size < 400) { mbWarm.add(key); mbArtist(name).catch(() => {}); }
     return s;
-  })();
+  };
+  const p = phoneMode ? phoneTask(analyze) : analyze();
   listening.set(r.id, p);
   p.finally(() => listening.delete(r.id)).catch(() => {});
   return p;
 }
 // Listen to several songs in turn. One bad preview is skipped; cancelling stops everything.
 // The next few previews download and decode while the AI hears the current one, so it never waits on the network.
+// One shared queue across related, producer and listener discovery. Queue
+// the download too so waiting work retains neither PCM nor response bodies.
+let phoneQueue = Promise.resolve();
+// If WebKit terminates the tab during inference there is no catch handler.
+// On the next launch offer a catalog-only route without retrying the model.
+const recoveryKey = "crate.audioInFlight";
+const mode = new URLSearchParams(location.search);
+let interrupted = false;
+try {
+  interrupted = phoneMode && Date.now() - Number(localStorage.getItem(recoveryKey)) < 15*60*1000;
+  if (interrupted) localStorage.removeItem(recoveryKey);
+} catch {}
+const lite = mode.has("lite") || interrupted;
+let audioTasks = 0, idleRelease;
+async function phoneTask(fn) {
+  const task = phoneQueue.then(async () => {
+    clearTimeout(idleRelease);
+    audioTasks++;
+    try { localStorage.setItem(recoveryKey,String(Date.now())); } catch {}
+    try { return await fn(); }
+    finally {
+      audioTasks--;
+      try { localStorage.removeItem(recoveryKey); } catch {}
+      idleRelease = setTimeout(() => {
+        if (!audioTasks && !pending.size && !finding && !plBusy && !adding) resetAudioWorker();
+      },60000);
+    }
+  });
+  phoneQueue = task.catch(() => {});
+  return task;
+}
+let lightRun = 0;
+async function lightSearch(seed) {
+  const run = ++lightRun;
+  const list = $("lightResults");
+  list.replaceChildren();
+  status("Looking up related artists…");
+  try {
+    const query = $("libSearch").value.trim();
+    if (!seed && query) seed = (await searchSongs(query,1))[0];
+    if (run !== lightRun) return;
+    if (!seed) throw new Error("Choose a song to find related artists.");
+    $("libSearch").value = seed.title + " — " + seed.artist;
+    $("suggest").classList.add("hidden");
+    clearTimeout(suggestTimer); suggestSeq++;
+    const artist = artistHead(seed.artist);
+    const found = await deezerArtist(artist);
+    let related = found.exact ? await deezerRelated(found.exact.id) : [];
+    if (!related.length && run === lightRun) {
+      const info = await mbArtist(artist,false,true);
+      if (info.id) related = (await lbSimilar(info.id) || []).map(([name]) => ({name}));
+    }
+    const seen = new Set([primaryArtist(artist)]);
+    const names = related.map(a => a.name).filter(name => {
+      const key = primaryArtist(name);
+      if (!key || seen.has(key) || taste.banned.includes(key)) return false;
+      seen.add(key); return true;
+    }).slice(0,12);
+    for (let i=0; i<names.length && run===lightRun; i+=2) {
+      const pair = await Promise.all(names.slice(i,i+2).map(n => findArtistSongs(n,3).catch(() => [])));
+      if (run !== lightRun) return;
+      for (const [k,tracks] of pair.entries()) {
+        const song = tracks.find(t => primaryArtist(t.artist) === primaryArtist(names[i+k]) && !blocked(t));
+        if (!song) continue;
+        const row = miniRow(song,list.children.length,song.artist);
+        row.querySelector(".thumbs").remove();
+        list.append(row);
+      }
+      status(`Finding artists related to ${artist}…`);
+    }
+    if (run !== lightRun) return;
+    if (!list.children.length) {
+      const others = await findArtistSongs(artist,8);
+      if (run !== lightRun) return;
+      for (const song of others) {
+        if (primaryArtist(song.artist) !== primaryArtist(artist) || songKey(song) === songKey(seed) || blocked(song)) continue;
+        const row = miniRow(song,list.children.length,song.artist);
+        row.querySelector(".thumbs").remove();
+        list.append(row);
+      }
+      if (!list.children.length) throw new Error("No related previews available. Try another artist or open full Crate.");
+      return status(`Related artists unavailable. More by ${artist} · Light mode`);
+    }
+    status(`Artists related to ${artist} · Light mode`);
+  } catch (e) { if (run===lightRun) status(e.message,true); }
+}
 const AHEAD = 4;
 async function listenToAll(list, job, extra = {}, skip = null) {
   const todo = list.filter((r) => !songs.has(r.id) && !(skip && skip(r)));
   const ready = [];
-  const start = (i) => { if (i < todo.length && !ready[i]) { ready[i] = prepareAudio(todo[i]).catch(() => null); } };
+  const start = (i) => { if (!phoneMode && i < todo.length && !ready[i]) { ready[i] = prepareAudio(todo[i]).catch(() => null); } };
   for (let i = 0; i < AHEAD; i++) start(i);
   for (let i = 0; i < todo.length; i++) {
     check(job);
@@ -1216,7 +1341,7 @@ function describeSong(id, audioSource) {
     let s = songs.get(id);
     if (!s) throw new Error("Song not found");
     // Hear a second clip of the song (when the other catalog has it) and fetch its real tempo.
-    if (!s.twoClips && s.source !== "file") {
+    if (!phoneMode && !s.twoClips && s.source !== "file") {
       const second = await secondOpinion(s);
       s = { ...s, twoClips: true, bpm: second.bpm || s.bpm || null };
       if (second.emb) { s.emb = average([s.emb, second.emb]); }
@@ -1227,7 +1352,7 @@ function describeSong(id, audioSource) {
     const stats = traitStats(vecs);
     const profile = profileOf(s.emb, vecs, stats);
     let m = s.measure || null;
-    if (!m) {
+    if (!m && !phoneMode) {
       try {
         const buf = audioSource ? await audioSource.arrayBuffer() : await fetchPreview(s);
         if (buf) m = measureAudio(await decodeMono(buf));
@@ -1380,7 +1505,7 @@ function fillBreakdown(body, b) {
   const chips = document.createElement("p"); chips.className = "keys";
   chips.textContent = "Crate matches on: " + b.keys.join(" · ");
   body.append(dl, chips);
-  if (!b.review) {
+  if (!b.review && !phoneMode) {
     const btn = document.createElement("button"); btn.className = "small"; btn.textContent = "Write this up as a review";
     btn.addEventListener("click", () => writeReview(b, body, btn));
     body.append(btn);
@@ -2587,6 +2712,7 @@ function endProgress(ok) {
 let finding = false, findJob = null, findRun = null;
 $("find").addEventListener("click", () => findSongs(false));
 async function findSongs(automatic) {
+  if (lite) return lightSearch();
   pickRevision++;
   if (typeof plBusy !== "undefined" && plBusy) return status("The playlist search is still running. Wait for it to finish, or cancel it, first.", true);
   // A new search while one is running replaces it: stop the old one first.
@@ -2657,7 +2783,7 @@ async function findSongs(automatic) {
         status("Reading your file closely…");
         const vecs = await getTraitVecs();
         descProfile = profileOf(target, vecs, traitStats(vecs));
-        let m = null; try { m = measureAudio(await decodeMono(await seedFile.arrayBuffer())); } catch {}
+        let m = null; if (!phoneMode) try { m = measureAudio(await decodeMono(await seedFile.arrayBuffer())); } catch {}
         showFileBreakdown({ ...composeBreakdown({ title: seedFile.name.replace(/\.[^.]+$/, ""), artist: "your file" }, descProfile, m), profile: descProfile, title: seedFile.name, artist: "your file" });
       } catch (e) { if (isCancel(e)) throw e; }
       check(job);
@@ -2665,7 +2791,12 @@ async function findSongs(automatic) {
       const text = $("desc").value.trim();
       if (!text) throw new Error("Describe the sound you're after.");
       status("Reading your description…");
-      target = await ask("text", { text });
+      if (phoneMode) {
+        const ids = traitsForWords(text.toLowerCase());
+        if (!ids.length) throw new Error("On mobile, try a specific musical quality like jazz, acoustic guitar or dreamy vocals.");
+        const vecs = await getTraitVecs();
+        target = average(ids.map(i => vecs[i]));
+      } else target = await ask("text", { text });
       check(job);
     }
     const seedKeys = new Set(tab === "lib" ? picked.map((id) => primaryArtist(songs.get(id).artist)) : []);
@@ -2679,7 +2810,7 @@ async function findSongs(automatic) {
       const sentence = [...focus.map(i => ALL_TRAITS[i].p), descYear && g.length ? `${Math.floor(descYear / 10) * 10}s ${g.join(", ")}` : g.join(", "),
         ...descWeights(descProfile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
       let textEmb = null;
-      try { status("Matching songs against the written description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
+      if (!phoneMode) try { status("Matching songs against the written description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
       check(job);
       desc = { vecs, focus, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, tune: activeTune() };
     }
@@ -3191,6 +3322,10 @@ $("explain").addEventListener("click", async () => {
     sum.textContent = `What stands out in your pick: ${seedTraits.slice(0, 3).join(", ")}.`;
     sum.classList.remove("hidden");
 
+    if (phoneMode) {
+      st.textContent = "These notes use shared sound traits to keep memory use low.";
+      return;
+    }
     const hasGPU = !!navigator.gpu;
     st.textContent = hasGPU ? "Loading the writing model (about 500 MB the first time, then it's saved)…" : "This browser can't run the writing model quickly, so it uses a smaller one. This can take a minute.";
     const lines = items.map((it) => `- ${it.s.artist} (e.g. "${it.s.title}"): ${it.traits.join(", ") || "similar overall sound"}`).join("\n");
@@ -3881,7 +4016,7 @@ async function findForPlaylist(state, job) {
   const g = nameTags(state.d.tags, 3);
   const sentence = [g.join(", "), ...descWeights(state.d.profile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
   let textEmb = null;
-  try { plStatus("Matching songs against the playlist's description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
+  if (!phoneMode) try { plStatus("Matching songs against the playlist's description…"); textEmb = await ask("text", { text: sentence }); } catch (e) { if (isCancel(e)) throw e; }
   check(job);
   state.desc = { vecs, weights: withTaste(descWeights(state.d.profile, state.d.tags.length > 0)), textEmb, tags: state.d.tags, year: null, many: true, producers: pr.links, listeners: lb, tune: activeTune() };
   const pick = () => pickArtists(state.target, state.exclude, state.seedKeys, lvl, state.desc, state.skip, PL_SHOW, state.targets, job);
@@ -3964,7 +4099,7 @@ $("plCopy").addEventListener("click", async () => {
   setTimeout(() => ($("plCopy").textContent = "Copy list"), 1800);
 });
 refreshSessions().catch(sessionError);
-try { const v = localStorage.getItem("crate.view"); if (v === "playlist" || v === "radar" || v === "library") document.querySelector(`[data-view="${v}"]`).click(); } catch {}
+if (!lite) try { const v = localStorage.getItem("crate.view"); if (v === "playlist" || v === "radar" || v === "library") document.querySelector(`[data-view="${v}"]`).click(); } catch {}
 
 
 /* ---------- feedback: tell Crate what was off, tick what you liked, then get a new list or more of the same ---------- */
@@ -4095,7 +4230,7 @@ async function readFeedback(text, shown) {
     if (!idx.length) {
       // Unusual wording: fall back to the listening AI, but only when it's very sure.
       const phrase = c.replace(/\b(too|much|many|not enough|enough|needs?|wanted|want|more|less|fewer|no|not|don'?t|didn'?t|the|songs?|a lot of|lots? of|very|so|really|kind of|kinda|i|it|was|were|is|are)\b/g, " ").replace(/\s+/g, " ").trim();
-      if (phrase.length > 2) {
+      if (!phoneMode && phrase.length > 2) {
         try {
           const emb = await ask("text", { text: phrase });
           const vecs = await getTraitVecs();
@@ -4147,7 +4282,7 @@ async function runFeedback(kind) {
   $(f.box).querySelectorAll("button").forEach((b) => (b.disabled = true));
   const say = (m, err) => { const el = $(f.status); el.textContent = m; el.classList.toggle("err", !!err); $("fbMsg" + K).textContent = m; progressFrom(f.status, m); };
   try {
-    await warmUp();
+    if (!phoneMode) await warmUp();
     const shown = shownSongsFor(kind);
     const checked = new Set([...$(f.box).querySelectorAll("input[type=checkbox]:checked")].map((c) => c.value));
     const liked = shown.filter((x) => checked.has(x.s.id));
@@ -4264,7 +4399,7 @@ async function runDeepCuts() {
   $("deepBox").classList.remove("hidden"); $("deepList").textContent = "";
   $("deepBox").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   try {
-    await warmUp();
+    if (!phoneMode) await warmUp();
     const scorer = st.scorer, mine = myArtists(), lib = songsByArtist();
     const shownIds = new Set(st.groups.flatMap((g) => shownOf(g).map((x) => x.s.id)));
     const best = (k) => Math.max(...(lib.get(k) || []).map((s) => scorer(s).score));
@@ -4477,7 +4612,22 @@ async function openFlow(kind) {
 document.querySelectorAll("[data-flow]").forEach((b) => b.addEventListener("click", () => openFlow(b.dataset.flow)));
 
 /* ---------- start ---------- */
+if (lite) {
+  document.querySelectorAll(".views, .tabs, #help, #buildBlend, #recentVibes, #breakdowns, .settings, .hero .artwork").forEach(el => el.classList.add("hidden"));
+  $("buildBlend").closest("label").classList.add("hidden");
+  $("find").querySelector(".findLabel").textContent = "Find related artists";
+  document.querySelector(".hero .copy p").textContent = "Light mode uses related artists and song previews without loading AI models.";
+  $("mobileInfo").replaceChildren(interrupted ? "Audio analysis was interrupted. " : "Light mode · ");
+  const a = document.createElement("a"); a.href = "./"; a.textContent = "Open full Crate";
+  $("mobileInfo").append(a);
+} else if (phoneMode) {
+  $("mobileInfo").replaceChildren("Mobile mode uses one audio model. ");
+  const a = document.createElement("a"); a.href = "?lite=1"; a.textContent = "Use light mode";
+  $("mobileInfo").append(a);
+  $("desc").placeholder = "Try dreamy vocals, piano, jazz or heavy bass";
+}
 (async () => {
+  if (lite) return;
   dbh = await openDB();
   await loadAll();
   // Restore pre-upgrade dislikes across services when their metadata is available.

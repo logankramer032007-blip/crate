@@ -11,6 +11,8 @@ import {
 
 const MODEL = "Xenova/larger_clap_music_and_speech";
 env.allowLocalModels = false;
+const mobile = new URL(self.location.href).searchParams.has("mobile");
+if (mobile && env.backends.onnx?.wasm) env.backends.onnx.wasm.numThreads = 1;
 
 let processor, audioModel, tokenizer, textModel;
 
@@ -24,7 +26,10 @@ async function loadAudio() {
     // We always pass exactly 10 s of audio, so trimming never kicks in.
     processor.feature_extractor.config.truncation = "rand_trunc";
     processor.feature_extractor.config.padding = "repeatpad";
-    audioModel = await ClapAudioModelWithProjection.from_pretrained(MODEL, { dtype: "q8", progress_callback });
+    audioModel = await ClapAudioModelWithProjection.from_pretrained(MODEL, {
+      dtype: "q8", progress_callback,
+      ...(mobile ? {session_options: {enableCpuMemArena:false, enableMemPattern:false}} : {})
+    });
   }
 }
 
@@ -54,8 +59,11 @@ self.onmessage = async ({ data }) => {
       let sum = null;
       for (const chunk of data.chunks) {
         const inputs = await processor(chunk);
-        const { audio_embeds } = await audioModel(inputs);
-        const v = normalize(audio_embeds.data);
+        const result = await audioModel(inputs);
+        const v = normalize(result.audio_embeds.data);
+        if (mobile) {
+          for (const tensor of new Set([...Object.values(inputs), ...Object.values(result)])) tensor?.dispose?.();
+        }
         sum = sum ? sum.map((x, i) => x + v[i]) : v;
       }
       return self.postMessage({ id, ok: true, embedding: normalize(sum) });
