@@ -4,6 +4,7 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import wave
 from pathlib import Path
 
@@ -506,3 +507,6 @@ with sync_playwright() as pw:
     assert p.evaluate("runs.length") == 2
     assert not errors, errors
     print("One-tap selection, manual blend and cancellation passed")
+
+# Run the independent phone path with a fresh profile.
+subprocess.run([sys.executable, str(root / "tests/phone.py")], check=True)

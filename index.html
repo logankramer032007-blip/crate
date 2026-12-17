@@ -206,8 +206,9 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <button class="main" id="find"><span class="findLabel">Find similar songs</span></button>
     <button id="cancelFind" class="hidden">Cancel</button>
   </div>
-  <p class="note">Your device analyzes the audio. The first audio model download is about 78 MB.</p>
+  <p class="note" id="mobileInfo">Your device analyzes the audio. The first audio model download is about 78 MB.</p>
   <p id="findStatus" role="status"></p>
+  <ol id="lightResults" class="pllist" data-queue></ol>
   <div class="pbar hidden" id="findStatusBar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
 </section>
 
@@ -539,6 +540,6 @@ body.hasplayer{padding-bottom:150px}
 
 <script src="learning.js?v=1"></script>
 <script src="dna.js?v=1"></script>
-<script type="module" src="app.js?v=69"></script>
+<script type="module" src="app.js?v=70"></script>
 </body>
 </html>
