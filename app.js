@@ -11,7 +11,8 @@ const MODEL_ID = "Xenova/larger_clap_music_and_speech";
 const SR = 48000, CHUNK = 480000; // the model listens to 10-second clips at 48 kHz
 
 /* ---------- small helpers ---------- */
-const norm = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+// Accents are ignored, but every alphabet counts: "Björk" is "bjork", and "宇多田ヒカル" stays itself.
+const norm = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 const searchLinks = (s) => {
   const q = encodeURIComponent(`${s.title} ${s.artist}`);
   return {
@@ -62,6 +63,24 @@ let keyIndex = null, keyIndexAt = -1;
 function songByKey(c) {
   if (keyIndexAt !== libVersion) { keyIndex = new Map(); for (const s of songs.values()) if (!keyIndex.has(songKey(s))) keyIndex.set(songKey(s), s); keyIndexAt = libVersion; }
   return keyIndex.get(songKey(c)) || null;
+}
+// Artist and song names are read more carefully than they used to be ("Tyler, The Creator" was once "tyler").
+// Saved bans, likes and history are renamed to match, so nobody has to hide the same artist twice.
+function carryForward() {
+  const renamed = new Map();
+  for (const s of songs.values()) {
+    const was = oldArtistKey(s.artist), now = primaryArtist(s.artist);
+    if (was !== now && now) { if (!renamed.has(was)) renamed.set(was, new Set()); renamed.get(was).add(now); }
+  }
+  let changed = false;
+  for (const key of [...taste.banned]) for (const now of renamed.get(key) || []) if (!taste.banned.includes(now)) { taste.banned.push(now); changed = true; }
+  for (const [was, name] of Object.entries(taste.liked || {})) {
+    const now = primaryArtist(name);
+    if (now && now !== was && was === oldArtistKey(name)) { delete taste.liked[was]; taste.liked[now] = name; changed = true; }
+  }
+  for (const t of taste.hidden || []) if (t.title && t.artist) { const key = recording(t); if (key !== t.key) { t.key = key; changed = true; } }
+  for (const list of recentLists) for (const t of list.tracks) if (t.title && t.artist) { t.key = recording(t); t.artistKey = primaryArtist(t.artist); }
+  if (changed) try { localStorage.setItem("crate.taste", JSON.stringify(taste)); } catch {}
 }
 async function loadAll() {
   if (!dbh) return;
@@ -288,10 +307,10 @@ function jsonp(url) {
   return new Promise((resolve, reject) => {
     const name = `__crate_cb${cb++}`;
     const s = document.createElement("script");
-    const timer = setTimeout(() => { cleanup(); reject(new Error("Apple search timed out")); }, 15000);
+    const timer = setTimeout(() => { cleanup(); window[name] = () => { delete window[name]; }; reject(new Error("Music search timed out")); }, 8000);
     function cleanup() { clearTimeout(timer); delete window[name]; s.remove(); }
     window[name] = (data) => { cleanup(); resolve(data); };
-    s.onerror = () => { cleanup(); reject(new Error("Apple search is unreachable")); };
+    s.onerror = () => { cleanup(); reject(new Error("Music search is unreachable")); };
     s.src = `${url}&callback=${name}`;
     document.head.append(s);
   });
@@ -301,14 +320,49 @@ const fromApple = (r) => ({
   id: `am:${r.trackId}`, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
   artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl || "", appleUrl: r.trackViewUrl || "",
 });
-const fromDeezer = (t) => ({
+const fromDeezer = (t) => (learnWhole(t.artist?.name), {
   id: `dz:${t.id}`, source: "deezer", title: t.title, artist: t.artist?.name || "", album: t.album?.title || "",
   artwork: t.album?.cover_medium || "", previewUrl: t.preview || "", appleUrl: "",
 });
 // The main artist of "A feat. B", "A & B", "A, B", "A x B" or "A with B".
-const artistHead = (name) => String(name || "").split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim();
+// "Drake, Future & Tems" is led by Drake, but "Simon & Garfunkel" is one act. Names that belong together
+// come from this list, from the shapes below, and from Deezer, which lists each act under its own full name.
+const wholeNames = new Set(`Simon & Garfunkel;Hall & Oates;Daryl Hall & John Oates;Iron & Wine;Angus & Julia Stone;Mumford & Sons
+Belle & Sebastian;Chase & Status;Brooks & Dunn;Above & Beyond;Macklemore & Ryan Lewis;Sam & Dave;Ike & Tina Turner;Sonny & Cher;Peter & Gordon
+Crosby, Stills & Nash;Crosby, Stills, Nash & Young;Emerson, Lake & Palmer;Peter, Paul & Mary;Blood, Sweat & Tears;Earth, Wind & Fire
+Black Country, New Road;Medeski, Martin & Wood;Seals & Crofts;Captain & Tennille;Loggins & Messina;Ashford & Simpson;Peaches & Herb
+Eric B. & Rakim;Pete Rock & C.L. Smooth;Pete Rock & CL Smooth;Dan + Shay;Matt & Kim;Big & Rich;She & Him;Zager & Evans;Jan & Dean;Aly & AJ
+Tegan & Sara;Nico & Vinz;Zion & Lennox;Wisin & Yandel;Jowell & Randy;Alexis & Fido;Gabriel & Dresden;Kruder & Dorfmeister;Sly & Robbie
+Coheed & Cambria;Now, Now;Oh, Sleeper;Jack & Jack;Love & Rockets;Eli & Fur;Tyler, The Creator;Death Grips;Derek & the Dominos`
+  .split(/[;\n]/).map(norm));
+const learnWhole = (name) => { if (/[,&+]| x | with /i.test(name)) wholeNames.add(norm(name)); return name; };
+const artistHead = (name) => {
+  const full = String(name || "").split(/ \(?(?:feat|ft|featuring)\.? /i)[0].trim();
+  if (wholeNames.has(norm(full))) return full;
+  // "Kool & the Gang", "Florence + the Machine": a backing band is part of the name.
+  let at = 0;
+  for (const m of full.matchAll(/, | & | \+ | x | X | with |,|&/g)) {
+    if (m.index < at) continue;
+    const rest = full.slice(m.index + m[0].length);
+    if (/[&+]/.test(m[0]) && /^(the|his|her|their|los) /i.test(rest) && !/^the (weeknd|kid laroi|chainsmokers|alchemist|game|dream|roots)\b/i.test(rest)) { at = m.index + m[0].length; continue; }
+    const first = full.slice(0, m.index).trim();
+    // "Earth, Wind & Fire, Ramsey Lewis": keep a known act that leads a longer credit.
+    for (const w of full.matchAll(/, | & | \+ |$/g)) if (w.index > m.index && wholeNames.has(norm(full.slice(0, w.index)))) return full.slice(0, w.index).trim();
+    return first || full;
+  }
+  return full;
+};
 const primaryArtist = (name) => norm(artistHead(name));
-const songKey = (c) => norm(c.title.replace(/\(.*?\)|\[.*?\]/g, "")) + "|" + primaryArtist(c.artist);
+// How older versions of Crate named artists and songs. Only used to carry saved bans, likes and history forward.
+const oldNorm = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const oldArtistKey = (name) => oldNorm(String(name || "").split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim());
+// A remix, live take or sped-up edit is a different recording from the original; "(feat. …)", "(Remastered)"
+// and "[Explicit]" are not.
+const VERSION = /\b(remix(?:es|ed)?|rmx|mix|edit|live|acoustic|unplugged|stripped|demo|instrumental|a ?cappella|karaoke|cover|tribute|sped up|speed up|slowed|reverb|nightcore|8d|orchestral|piano version|session|sessions|version|rework|reprise|interlude|skit)\b/i;
+const PLAIN = /\b(radio edit|single version|album version|original mix|original version|single edit|explicit|clean|mono|stereo|taylor s version)\b/i;
+const versionOf = (title) => (String(title).match(/\([^)]*\)|\[[^\]]*\]|\s[-–—]\s.*$/g) || []).map(norm).filter((b) => VERSION.test(b) && !PLAIN.test(b)).join(" ");
+const bareSong = (title) => norm(String(title).replace(/\(.*?\)|\[.*?\]/g, "").replace(/\s[-–—]\s.*$/, (m) => (versionOf(m) || /remaster|version|edit|mono|stereo/i.test(m) ? "" : m))) || norm(title);
+const songKey = (c) => { const v = versionOf(c.title); return bareSong(c.title) + (v ? " ~" + v : "") + "|" + primaryArtist(c.artist); };
 const appleSongs = (term, limit) =>
   jsonp(`https://itunes.apple.com/search?entity=song&limit=${limit}&term=${encodeURIComponent(term)}`)
     .then((d) => (d.results || []).filter((r) => r.kind === "song" && r.previewUrl).map(fromApple)).catch(() => []);
@@ -392,9 +446,15 @@ function deezerArtist(name) {
   if (!dzArtistMemo.has(k)) {
     dzArtistMemo.set(k, jsonp(`https://api.deezer.com/search/artist?q=${encodeURIComponent(name)}&limit=5&output=jsonp`)
       .then((d) => {
-        const list = d.data || [];
+        const list = d.data || [], want = norm(name);
         for (const a of list) noteFans(a.name, a.nb_fan);
-        return { exact: list.find((a) => primaryArtist(a.name) === k) || null, first: list[0] || null };
+        // Several acts can share a name; the one with listeners is nearly always meant.
+        const same = list.filter((a) => norm(a.name) === want);
+        const exact = (same.length ? same : list.filter((a) => primaryArtist(a.name) === k)).sort((a, b) => (b.nb_fan || 0) - (a.nb_fan || 0))[0] || null;
+        if (exact) learnWhole(exact.name);
+        // Accept a different spelling ("Beyonce Knowles"), never simply whatever came back first.
+        const close = list.find((a) => { const n = norm(a.name); return n && (editDistance(n, want) <= (want.length > 7 ? 2 : 1)); }) || null;
+        return { exact, first: exact || close };
       })
       .catch(() => { dzArtistMemo.delete(k); return { exact: null, first: null, failed: true }; }));
   }
@@ -403,7 +463,7 @@ function deezerArtist(name) {
 function deezerRelated(id) {
   if (!dzRelatedMemo.has(id)) {
     dzRelatedMemo.set(id, jsonp(`https://api.deezer.com/artist/${id}/related?limit=40&output=jsonp`)
-      .then((d) => { const list = d.data || []; for (const a of list) noteFans(a.name, a.nb_fan); return list; })
+      .then((d) => { const list = d.data || []; for (const a of list) { learnWhole(a.name); noteFans(a.name, a.nb_fan); } return list; })
       .catch(() => { dzRelatedMemo.delete(id); return []; }));
   }
   return dzRelatedMemo.get(id);
@@ -412,8 +472,9 @@ async function findArtistSongs(artist, count) {
   const want = norm(artist);
   const pickSongs = (list) => {
     const seen = new Set(), out = [];
-    for (const c of list) {
-      const k = norm(c.title.replace(/\(.*?\)|\[.*?\]/g, ""));
+    // An artist's own originals come before remixes, live takes and sped-up edits.
+    for (const c of [...list.filter((c) => !versionOf(c.title)), ...list.filter((c) => versionOf(c.title))]) {
+      const k = bareSong(c.title);
       if (seen.has(k)) continue; // skip the same song on a different release
       seen.add(k); out.push(c);
       if (out.length >= count) break;
@@ -1129,9 +1190,12 @@ async function fetchPreview(s) {
     }
     return res.arrayBuffer();
   }
-  let res = s.previewUrl ? await fetch(s.previewUrl).catch(() => null) : null;
-  if (!res || !res.ok) { const u = await freshPreview(s); res = u ? await fetch(u).catch(() => null) : null; }
-  return res && res.ok ? res.arrayBuffer() : null;
+  // One stuck download must not hold up a search, so each try has a time limit that covers the whole file.
+  const get = async (u) => { try { const r = await fetch(u, { signal: AbortSignal.timeout(10000) }); return r.ok ? await r.arrayBuffer() : null; } catch { return null; } };
+  const buf = s.previewUrl ? await get(s.previewUrl) : null;
+  if (buf) return buf;
+  const old = s.previewUrl, u = await freshPreview(s);
+  return u && u !== old ? get(u) : null;
 }
 // Listen to one song (download its preview, let the AI hear it) and add it to the library.
 // Returns the saved song, or null when its preview can't be downloaded.
@@ -1270,31 +1334,49 @@ async function listenToAll(list, job, extra = {}, skip = null) {
 // MusicBrainz: a free, open music database with genre tags from listeners. It allows about one request a second.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let mbChain = Promise.resolve();
+// When it stops answering, Crate leaves it alone for a minute and carries on without tags.
+let mbMisses = 0, mbRestUntil = 0;
+const mbResting = () => Date.now() < mbRestUntil;
 function mbGet(url) {
   const p = mbChain.then(async () => {
-    for (let i = 0; i < 4; i++) {
-      const r = await fetch(url).catch(() => null);
-      if (r && r.ok) return r.json();
-      await sleep(1500 + i * 1200);
+    for (let i = 0; i < 2 && !mbResting(); i++) {
+      if (i) await sleep(1500);
+      const data = await fetch(url, { signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (data) { mbMisses = 0; return data; }
+      if (++mbMisses >= 4) { mbMisses = 0; mbRestUntil = Date.now() + 60000; }
     }
     return null;
   });
-  mbChain = p.then(() => sleep(1100), () => sleep(1100));
+  const rest = () => (mbResting() ? null : sleep(1100));
+  mbChain = p.then(rest, rest);
   return p;
 }
 let mbCache = {};
 try { mbCache = JSON.parse(localStorage.getItem("crate.mb")) || {}; } catch {}
 const saveMb = () => { try { localStorage.setItem("crate.mb", JSON.stringify(mbCache)); } catch {} };
-const JUNK_TAG = /seen live|favou?rite|american|british|english|usa|\buk\b|canadian|australian|swedish|german|french|japanese|female|male|vocalist|singer|band|^\d+s?$|awesome|beautiful|love|best/i;
+// Tags that say nothing about the sound. Whole tags only: "band" is junk, "big band" and "lovers rock" are genres.
+const JUNK_TAG = /^(seen live|favou?rites?( .*)?|my .*|american|british|english|usa|us|uk|united (states|kingdom)|canad(a|ian)|australian?|swed(en|ish)|german(y)?|french|france|japan(ese)?|korean?|irish|scottish|norwegian|danish|dutch|italian|spanish|brazilian|(fe)?male( (vocal(ist)?s?|singers?|artists?))?|vocal(ist)?s?|singers?|bands?|\d+s?|awesome|beautiful|love|loved|best( .*)?|good|great|\W*)$/i;
 const GENERIC_TAG = new Set(["rock", "pop", "electronic", "alternative", "indie", "dance", "experimental", "instrumental"]);
 // Genre tags for an artist: [[tag, weight 0-1], ...] plus the year they started. Cached on this device.
+const mbAsking = new Map(), mbFailed = new Map();
 async function mbArtist(name, curated = false, needId = false) {
   const key = primaryArtist(name);
-  const hit = mbCache[key];
-  if (hit && (!curated || hit.cur) && (!needId || "id" in hit)) return hit;
+  const known = () => { const h = mbCache[key]; return h && (!curated || h.cur) && (!needId || "id" in h) ? h : null; };
+  if (known()) return known();
+  // Two steps often ask about the same artist at once: share the answer.
+  if (mbAsking.has(key)) { await mbAsking.get(key).catch(() => {}); if (known()) return known(); }
+  if (mbResting() || Date.now() - (mbFailed.get(key) || 0) < 120000) return mbCache[key] || { tags: [], begin: null, failed: true };
+  const p = askMbArtist(name, key, curated);
+  mbAsking.set(key, p);
+  try { const out = await p; if (out.failed) mbFailed.set(key, Date.now()); return out; }
+  finally { if (mbAsking.get(key) === p) mbAsking.delete(key); }
+}
+async function askMbArtist(name, key, curated) {
   const d = await mbGet(`https://musicbrainz.org/ws/2/artist/?query=${encodeURIComponent(`artist:"${name.replace(/"/g, "")}"`)}&fmt=json&limit=5`);
   if (!d) return { tags: [], begin: null, failed: true };
-  const a = (d.artists || []).find((x) => primaryArtist(x.name) === key) || ((d.artists || [])[0]?.score >= 95 ? d.artists[0] : null);
+  // Only this artist, under this name or a listed alias. A near miss brings the wrong genres with it.
+  const named = (x) => norm(x.name) === norm(name) || primaryArtist(x.name) === key || (x.aliases || []).some((y) => norm(y.name) === norm(name));
+  const a = (d.artists || []).filter(named).sort((x, y) => (y.tags?.length || 0) - (x.tags?.length || 0) || y.score - x.score)[0] || null;
   let raw = (a?.tags || []).map((t) => [t.name.toLowerCase(), t.count || 1]);
   let cur = false;
   if (a && curated) {
@@ -2173,10 +2255,10 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   // Same general sound means the same kind of music. Going down the list, check each artist's genre tags
   // (and era) against your song's, until there are enough that fit: nobody unchecked reaches the list.
   if (desc?.tags?.length && fresh.length) {
-    // Wrong-artist checks: an artist MusicBrainz doesn't know at all is often a name mix-up (or too obscure
-    // to vouch for), so it's pushed down; one from a different genre, or from another era with no genre
-    // in common, is dropped unless listeners or a shared producer vouch for it.
-    const bonus = (g) => (g.genre == null ? (g.unknown ? -0.35 : -0.1) : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
+    // An artist nobody has tagged yet is neither helped nor hurt: small new artists are who Crate is for.
+    // One from a different genre, or from another era with no genre in common, is dropped unless listeners
+    // or a shared producer vouch for it.
+    const bonus = (g) => (g.genre == null ? 0 : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
     const clash = (g) => !vouched(g) && ((g.genre != null && g.genre < 0.1) || (g.era != null && g.era > 25 && (g.genre == null || g.genre < 0.2)));
     const passed = [], checked = [], unsure = [];
     let k = 0;
