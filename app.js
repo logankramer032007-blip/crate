@@ -110,7 +110,7 @@ const fileProgress = new Map();
 function getWorker() {
   if (lite) throw new Error("Open full Crate for audio analysis.");
   if (worker) return worker;
-  worker = new Worker(phoneMode ? "worker.js?v=50&mobile=1" : "worker.js?v=50", { type: "module" });
+  worker = new Worker(phoneMode ? "worker.js?v=51&mobile=1" : "worker.js?v=51", { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.type === "progress") return showProgress(data);
     const p = pending.get(data.id);
@@ -147,7 +147,7 @@ function warmUp() {
   if (!warm) {
     $("modelBar").classList.remove("hidden");
     $("modelText").textContent = "Getting the listening AI ready…";
-    warm = ask("load").then(() => { $("modelBar").classList.add("hidden"); keepStorage(); }).catch(error => {
+    warm = ask("load").then(() => { $("modelBar").classList.add("hidden"); modelReady = true; startHelpers(); keepStorage(); }).catch(error => {
       if (!isCancel(error)) {
         resetAudioWorker();
         throw new Error("Couldn’t load the listening model. Check your connection and try again.");
@@ -164,9 +164,36 @@ const isCancel = (e) => !!(e && e.cancelled);
 function check(job) { if (job && job.cancelled) throw new Cancelled(); }
 function resetAudioWorker() {
   if (worker) { worker.terminate(); worker = null; }
+  for (const h of helpers) h.worker?.terminate();
+  helpers = []; modelReady = false;
   for (const p of pending.values()) p.reject(new Cancelled());
   pending.clear(); fileProgress.clear(); warm = null;
   $("modelBar").classList.add("hidden");
+}
+// Stop the current job. A loaded AI is kept: the song it's hearing finishes in a moment and nothing new
+// starts, so the next search begins right away. A download still in progress is stopped.
+function stopListening() { if (!modelReady) resetAudioWorker(); }
+let modelReady = false;
+// The model uses one processor core, so on computers with cores to spare a second or third copy listens
+// alongside it. Copies load from the browser's saved model, never a second download.
+let helpers = [];
+const HELPERS = phoneMode ? 0 : navigator.hardwareConcurrency >= 8 && !(navigator.deviceMemory < 8) ? 2 : navigator.hardwareConcurrency >= 4 && !(navigator.deviceMemory < 4) ? 1 : 0;
+function startHelpers() {
+  if (helpers.length || !HELPERS) return;
+  helpers = Array.from({ length: HELPERS }, () => {
+    const h = { worker: new Worker("worker.js?v=51", { type: "module" }), ready: false, dead: false };
+    const answer = ({ data }) => { const p = pending.get(data.id); if (data.type === "progress" || !p) return; pending.delete(data.id); data.ok ? p.resolve(data.embedding) : p.reject(new Error(data.error)); };
+    h.worker.onmessage = answer;
+    h.worker.onerror = () => { h.dead = true; for (const id of h.ids) { pending.get(id)?.reject(new Error("helper stopped")); pending.delete(id); } };
+    h.ids = new Set();
+    h.ask = (type, payload = {}) => new Promise((resolve, reject) => {
+      const id = nextId++; h.ids.add(id);
+      pending.set(id, { resolve: (v) => { h.ids.delete(id); resolve(v); }, reject: (e) => { h.ids.delete(id); reject(e); } });
+      h.worker.postMessage({ id, type, ...payload });
+    });
+    h.ask("load").then(() => { h.ready = true; nextListener(); }).catch(() => { h.dead = true; h.worker.terminate(); });
+    return h;
+  });
 }
 
 // Phone tasks share one queue. Drop the old WASM heap before switching
@@ -276,11 +303,21 @@ async function embedAudio(arrayBuffer, catalog = false) {
   const run = async () => embedChunks(await decodeToChunks(arrayBuffer), catalog);
   return phoneMode ? phoneTask(run) : run();
 }
-// One clip at a time through the audio AI, in the order asked, even when several searches steps run at once.
-let embedQueue = Promise.resolve();
-function embedChunks(chunks, catalog = false) {
-  const run = embedQueue.then(async () => {
-    return fingerprint("audio", chunks, async () => {
+// Songs wait in line, and whichever listener is free takes the next one.
+const listeners = [], main = { busy: false };
+function nextListener() {
+  while (listeners.length) {
+    const free = !main.busy ? main : helpers.find((h) => h.ready && !h.dead && !h.busy);
+    if (!free) return;
+    free.busy = true;
+    listeners.shift()(free);
+  }
+}
+async function embedChunks(chunks, catalog = false, job = null) {
+  const who = await new Promise((resolve) => { listeners.push(resolve); nextListener(); });
+  try {
+    check(job);
+    return await fingerprint("audio", chunks, async () => {
       if (catalog && cloud && Date.now() >= retryCloud) {
         selectEncoder("audio");
         try {
@@ -292,13 +329,14 @@ function embedChunks(chunks, catalog = false) {
           $("cloudState").textContent = "Server unavailable. Using this device for now.";
         }
       }
+      if (who !== main && !who.dead) {
+        try { return await who.ask("audio", { chunks }); } catch (e) { if (isCancel(e)) throw e; who.dead = true; who.worker.terminate(); }
+      }
       selectEncoder("audio");
       await warmUp();
       return ask("audio", { chunks }, chunks.map(c => c.buffer));
     });
-  });
-  embedQueue = run.catch(() => {});
-  return run;
+  } finally { who.busy = false; nextListener(); }
 }
 
 /* ---------- Apple's public search (JSONP works from any website) ---------- */
@@ -451,7 +489,7 @@ function deezerArtist(name) {
         // Several acts can share a name; the one with listeners is nearly always meant.
         const same = list.filter((a) => norm(a.name) === want);
         const exact = (same.length ? same : list.filter((a) => primaryArtist(a.name) === k)).sort((a, b) => (b.nb_fan || 0) - (a.nb_fan || 0))[0] || null;
-        if (exact) learnWhole(exact.name);
+        if (exact) noteArtist(exact);
         // Accept a different spelling ("Beyonce Knowles"), never simply whatever came back first.
         const close = list.find((a) => { const n = norm(a.name); return n && (editDistance(n, want) <= (want.length > 7 ? 2 : 1)); }) || null;
         return { exact, first: exact || close };
@@ -463,10 +501,17 @@ function deezerArtist(name) {
 function deezerRelated(id) {
   if (!dzRelatedMemo.has(id)) {
     dzRelatedMemo.set(id, jsonp(`https://api.deezer.com/artist/${id}/related?limit=40&output=jsonp`)
-      .then((d) => { const list = d.data || []; for (const a of list) { learnWhole(a.name); noteFans(a.name, a.nb_fan); } return list; })
+      .then((d) => { const list = d.data || []; list.forEach(noteArtist); return list; })
       .catch(() => { dzRelatedMemo.delete(id); return []; }));
   }
   return dzRelatedMemo.get(id);
+}
+// Artists met on Deezer keep their Deezer id: one exact lookup, no chance of a namesake.
+const dzIds = new Map();
+const noteArtist = (a) => { if (a?.id && a.name) { learnWhole(a.name); dzIds.set(primaryArtist(a.name), a.id); noteFans(a.name, a.nb_fan); } };
+async function deezerTop(id, key, limit) {
+  const top = await jsonp(`https://api.deezer.com/artist/${id}/top?limit=${limit}&output=jsonp`);
+  return (top.data || []).filter((t) => t.preview && (t.artist?.id === id || primaryArtist(t.artist?.name) === key)).map(fromDeezer);
 }
 async function findArtistSongs(artist, count) {
   const want = norm(artist);
@@ -481,7 +526,9 @@ async function findArtistSongs(artist, count) {
     }
     return out;
   };
-  const apple = await jsonp(`https://itunes.apple.com/search?entity=song&attribute=artistTerm&limit=200&term=${encodeURIComponent(artist)}`)
+  const known = dzIds.get(primaryArtist(artist));
+  if (known) try { const list = await deezerTop(known, primaryArtist(artist), Math.max(10, count * 2)); if (list.length) return pickSongs(list); } catch {}
+  const apple = await jsonp(`https://itunes.apple.com/search?entity=song&attribute=artistTerm&limit=${Math.max(50, count * 4)}&term=${encodeURIComponent(artist)}`)
     .then((d) => (d.results || []).filter((r) => r.previewUrl && r.kind === "song").map(fromApple)).catch(() => []);
   const exact = apple.filter((c) => norm(c.artist) === want);
   if (exact.length) return pickSongs(exact);
@@ -490,8 +537,7 @@ async function findArtistSongs(artist, count) {
     const found = await deezerArtist(artist);
     const hit = found.exact || (!apple.length ? found.first : null);
     if (hit) {
-      const top = await jsonp(`https://api.deezer.com/artist/${hit.id}/top?limit=${Math.max(10, count * 2)}&output=jsonp`);
-      const list = (top.data || []).filter((t) => t.preview).map(fromDeezer);
+      const list = await deezerTop(hit.id, primaryArtist(hit.name), Math.max(10, count * 2));
       if (list.length) return pickSongs(list);
     }
   } catch {}
@@ -821,6 +867,8 @@ $("libSearch").addEventListener("input", () => {
   if (q.length < 2) { $("suggest").classList.add("hidden"); suggestItems = []; return; }
   const lib = [...songs.values()].filter((s) => q.split(" ").every((w) => norm(`${s.title} ${s.artist}`).includes(w))).slice(0, 3);
   drawSuggestions(lib, [], true);
+  // Get the AI ready while the person is still typing, so the song they pick is heard right away.
+  if (!phoneMode && !warm && q.length > 2 && !navigator.connection?.saveData) warmUp().catch(() => {});
   suggestTimer = setTimeout(async () => {
     const update = (items, loading) => {
       if (seq !== suggestSeq || document.activeElement !== $("libSearch")) return;
@@ -924,7 +972,7 @@ $("stopPick").onclick = () => {
   cancelPicks();
   if (finding) $("cancelFind").click();
   else {
-    if (!adding && !plBusy) resetAudioWorker();
+    if (!adding && !plBusy) stopListening();
     status("Analysis cancelled. Choose another song to continue.");
   }
 };
@@ -1054,7 +1102,6 @@ const VOCAB = {
 };
 const CATS = Object.keys(VOCAB);
 const ALL_TRAITS = CATS.flatMap((c) => VOCAB[c].map(([p, w]) => ({ c, p, w })));
-const VOCAB_VERSION = "v1." + ALL_TRAITS.length;
 let traitVecs = null;
 let pendingTraits = null;
 function getTraitVecs() {
@@ -1063,30 +1110,29 @@ function getTraitVecs() {
 }
 async function loadTraitVecs() {
   if (traitVecs) return traitVecs;
-  if (phoneMode) {
-    // The same vocabulary, tokenizer and quantized CLAP text encoder as
-    // worker.js. Static vectors avoid a second ONNX model on phones.
-    const res = await fetch("phone-traits.json");
-    if (!res.ok) throw new Error("Could not load musical qualities. Check your connection.");
-    const {prompts,vecs} = await res.json();
-    if (vecs.length !== ALL_TRAITS.length || ALL_TRAITS.some((t,i) => prompts[i] !== t.p))
-      throw new Error("Musical qualities changed. Reload Crate.");
-    const vectors = vecs.map(fromB64);
-    if (!vectors.every(v => v.length === 512 && v.every(Number.isFinite)))
-      throw new Error("Could not read musical qualities. Reload Crate.");
-    return traitVecs = vectors;
-  }
-  try {
-    const saved = JSON.parse(localStorage.getItem("crate.traits") || "null");
-    if (saved && saved.v === VOCAB_VERSION) return (traitVecs = saved.vecs.map(fromB64));
-  } catch {}
-  const out = [];
-  for (let i = 0; i < ALL_TRAITS.length; i += 24) {
-    out.push(...(await ask("texts", { texts: ALL_TRAITS.slice(i, i + 24).map((t) => t.p) })));
-  }
-  traitVecs = out;
-  try { localStorage.setItem("crate.traits", JSON.stringify({ v: VOCAB_VERSION, vecs: out.map(toB64) })); } catch {}
-  return traitVecs;
+  // Worked out once with this same model and shipped with the site, so nobody downloads the text model for it.
+  const res = await fetch("phone-traits.json");
+  if (!res.ok) throw new Error("Could not load musical qualities. Check your connection.");
+  const {prompts,vecs} = await res.json();
+  if (vecs.length !== ALL_TRAITS.length || ALL_TRAITS.some((t,i) => prompts[i] !== t.p))
+    throw new Error("Musical qualities changed. Reload Crate.");
+  const vectors = vecs.map(fromB64);
+  if (!vectors.every(v => v.length === 512 && v.every(Number.isFinite)))
+    throw new Error("Could not read musical qualities. Reload Crate.");
+  try { localStorage.removeItem("crate.traits"); } catch {} // the copy older versions made here
+  return traitVecs = vectors;
+}
+// The written description as a point in the same space as the audio: its qualities, blended by strength.
+function describedVector(weights, tags, focus, vecs) {
+  const mix = new Map(), add = (i, w) => mix.set(i, (mix.get(i) || 0) + w);
+  const style = new Map(ALL_TRAITS.map((t, i) => [t, i]).filter(([t]) => t.c === "style").flatMap(([t, i]) => [[norm(t.w), i], [norm(t.p), i]]));
+  tags.slice(0, 6).forEach(([t, x]) => { const i = style.get(norm(t)); if (i != null) add(i, 1.2 * x); });
+  weights.filter((x) => x.z > 0).slice(0, 6).forEach(({ i, z }) => add(i, Math.min(1.5, z)));
+  focus.forEach((i) => add(i, 1.5));
+  if (!mix.size) return null;
+  const out = new Float32Array(512);
+  for (const [i, w] of mix) for (let k = 0; k < 512; k++) out[k] += w * vecs[i][k];
+  return unit(out);
 }
 // How strongly each song shows each trait, compared with every song Crate knows.
 // Recomputed automatically whenever the library changes.
@@ -1213,7 +1259,7 @@ function listenTo(r, job, extra = {}, ready = null) {
     const chunks = await (ready || prepareAudio(r));
     check(job);
     if (!chunks) return null;
-    const emb = await embedChunks(chunks, r.source !== "file");
+    const emb = await embedChunks(chunks, r.source !== "file", job);
     check(job);
     const s = { ...r, ...extra, emb };
     await saveSong(s);
@@ -1519,6 +1565,25 @@ function composeBreakdown(s, profile, m, tags = []) {
   return { sections, keys: [...genres.slice(0, 3), ...[...new Map(keys.map((k) => [k.i, k])).values()].map((k) => k.w)], facts: { mood, energy, style: genres.length ? genres.map((w) => ({ w })) : style, vox, inst, prod, set, m, year: s.year } };
 }
 
+// What was measured outranks what the AI guessed: a 144 BPM song isn't "slow" and a quiet mix isn't "punchy
+// and loud". This corrected reading is what gets shown, offered as qualities and matched.
+function groundProfile(profile, m, tags = []) {
+  const out = profile.slice(), low = (...words) => ALL_TRAITS.forEach((t, i) => { if (words.includes(t.w)) out[i] = Math.min(out[i], 0); });
+  if (m?.bpm >= 120) low("very slow", "slow", ...(m.bpm >= 125 ? ["mid-tempo"] : []));
+  else if (m?.bpm && m.bpm < 90) low("fast and upbeat", "high-energy");
+  if (m?.loud < -14) low("punchy and loud"); else if (m?.loud > -9) low("open and spacious", "sparse and minimal");
+  // Listeners' genre tags beat the AI's genre guess: raise the styles they name, quiet the ones they don't.
+  if (tags.length) {
+    const named = new Map(tags.map(([t, x]) => [norm(t), x]));
+    ALL_TRAITS.forEach((t, i) => { if (t.c === "style") { const x = named.get(norm(t.w)) ?? named.get(norm(t.p)); out[i] = x != null ? Math.max(out[i], 0.6 + x) : Math.min(out[i], 0); } });
+  }
+  // Two opposites can't both describe one song: keep the clearer one.
+  for (const [a, b] of OPPOSITES) {
+    const i = ALL_TRAITS.findIndex((t) => t.w === a), j = ALL_TRAITS.findIndex((t) => t.w === b);
+    if (i >= 0 && j >= 0 && out[i] > 0 && out[j] > 0) out[out[i] < out[j] ? i : j] = 0;
+  }
+  return out;
+}
 const breakdowns = new Map(); // song id -> Promise<{sections, keys, profile, facts, review?}>
 function describeSong(id, audioSource) {
   if (breakdowns.has(id)) return breakdowns.get(id);
@@ -1535,7 +1600,6 @@ function describeSong(id, audioSource) {
     const truth = s.source === "file" ? { tags: [], begin: null } : await mbArtist(artistHead(s.artist), true);
     const vecs = await getTraitVecs();
     const stats = traitStats(vecs);
-    const profile = profileOf(s.emb, vecs, stats);
     let m = s.measure || null;
     if (!m) {
       try {
@@ -1547,6 +1611,7 @@ function describeSong(id, audioSource) {
     if (songs.has(id)) await saveSong({ ...s, measure: m });
     const mm = m || {};
     if (s.bpm) { mm.bpm = s.bpm; }
+    const profile = groundProfile(profileOf(s.emb, vecs, stats), mm, truth.tags);
     return { ...composeBreakdown(s, profile, Object.keys(mm).length ? mm : null, truth.tags), profile, tags: truth.tags, year: +s.year || null, title: s.title, artist: s.artist };
   })();
   breakdowns.set(id, p);
@@ -1691,10 +1756,9 @@ function fillBreakdown(body, b) {
   chips.textContent = "Crate matches on: " + b.keys.join(" · ");
   body.append(dl, chips);
   if (!b.review && !phoneMode) {
-    const btn = document.createElement("button"); btn.className = "small"; btn.textContent = "Write this up as a review";
+    const btn = document.createElement("button"); btn.className = "small"; btn.textContent = "Write this up as a review (downloads a 500 MB writing AI once)";
     btn.addEventListener("click", () => writeReview(b, body, btn));
     body.append(btn);
-    if (navigator.gpu && !b.autoTried) { b.autoTried = true; writeReview(b, body, btn); }
   }
 }
 function showFileBreakdown(b) {
@@ -1979,7 +2043,7 @@ function tuneBonus(g, tune, scale) {
 function rankOf(g, desc, scale, tune = desc?.tune) {
   // These signals are correlated. A common genre, producer and audience
   // should not collectively outweigh a much closer audio match.
-  const context = (g.adj || 0) + scale * ((g.producer ? 0.3 : 0) + 0.4 * (g.listeners?.strength || 0));
+  const context = (g.adj || 0) + scale * ((g.producer ? 0.15 : 0) + 0.25 * (g.listeners?.strength || 0) + 0.45 * (g.votes || 0));
   return g.score + Math.min(0.65 * scale, context)
     + tuneBonus(g, tune, scale)
     - (g.isNew ? scale * 0.35 * Math.max(0, Math.min(3, (shownBefore[g.key] || 0) - (!paused && taste.liked[g.key] ? 1 : 0))) : 0);
@@ -2217,7 +2281,7 @@ function groupFor(key, scorer, exclude, recent) {
   // Discover presents the lead. Consistency is more useful for allocating extra listening.
   return { key, name, songs: keep, heard: list.length, score: 0.85 * best + 0.15 * (list[1]?.score ?? best), fit: list[0].fit || 0 };
 }
-async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, skip = new Set(), n = ARTISTS, targets = null, job = null) {
+async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, skip = new Set(), n = ARTISTS, targets = null, job = null, wait = 5000) {
   const mine = myArtists(), scorer = makeScorer(target, exclude, desc, targets);
   const ARTISTS_WANTED = n, CHECK = Math.max(40, n + 20); // most checks are answered from the saved cache
   const recent = recentExclusions();
@@ -2229,10 +2293,10 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   if (desc) desc.tune = tune;
   const rank = (g) => rankOf(g, desc, scorer.scale, tune);
   const groups = keys.filter((k) => !taste.banned.includes(k)).map((k) => groupFor(k, scorer, exclude, recent)).filter(Boolean)
-    .map((g) => ({ ...g, isNew: !mine.has(g.key), producer: desc?.producers?.get(g.key) || null, listeners: desc?.listeners?.get(g.key) || null }));
+    .map((g) => ({ ...g, isNew: !mine.has(g.key), votes: desc?.votes?.get(g.key) || 0, producer: desc?.producers?.get(g.key) || null, listeners: desc?.listeners?.get(g.key) || null }));
   if (tune) tune.mid = medianBegin(groups);
   groups.sort((a, b) => rank(b) - rank(a));
-  const vouched = (g) => g.producer || (g.listeners && g.listeners.strength >= 0.15);
+  const vouched = (g) => g.producer || g.votes >= 0.5 || (g.listeners && g.listeners.strength >= 0.15);
   let fresh = groups.filter((g) => g.isNew);
   // Drop artists that clash with the description, as long as enough others are left.
   if (desc && !desc.focus?.length) {
@@ -2245,7 +2309,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   let shortBy = 0;
   if (lvl.max !== Infinity) {
     const names = fresh.slice(0, 50).map((g) => g.name);
-    for (let i = 0; i < names.length; i += 25) { await lookupFans(names.slice(i, i + 25)); check(job); }
+    if (wait) for (let i = 0; i < names.length; i += 25) { await lookupFans(names.slice(i, i + 25)); check(job); }
     const fit = fresh.filter((g) => fitsLevel(g.key, lvl));
     shortBy = Math.max(0, ARTISTS_WANTED - fit.length);
     // Not enough at this level yet: fill with the smallest of the rest, so there's still something to hear.
@@ -2260,13 +2324,14 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
     // or a shared producer vouch for it.
     const bonus = (g) => (g.genre == null ? 0 : 1.4 * (g.genre - 0.3)) - (g.era != null && g.era > 25 ? 0.5 : 0);
     const clash = (g) => !vouched(g) && ((g.genre != null && g.genre < 0.1) || (g.era != null && g.era > 25 && (g.genre == null || g.genre < 0.2)));
-    const passed = [], checked = [], unsure = [];
-    let k = 0;
+    // Tags are a refinement, so they get a few seconds at most: whoever isn't tagged by then is judged on sound.
+    const passed = [], checked = [], unsure = [], until = Date.now() + wait;
     for (const g of fresh) {
       if (passed.length >= ARTISTS_WANTED + 4 || checked.length >= CHECK) break;
       check(job);
-      if (!mbCache[g.key]) { k++; status(`Checking what kind of music each match is (${k})…`); }
-      const info = await mbArtist(g.name);
+      const left = until - Date.now();
+      const info = mbCache[g.key] || (wait && left > 0 ? await Promise.race([mbArtist(g.name), sleep(left)]) : null) || { tags: [], begin: null, failed: true };
+      check(job);
       g.genre = genreSim(desc.tags, info.tags);
       g.era = info.begin && desc.year ? Math.abs(info.begin - desc.year) : null;
       g.begin = info.begin || null;
@@ -2274,7 +2339,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
       g.adj = vouched(g) ? Math.max(0, scorer.scale * bonus(g)) : scorer.scale * bonus(g);
       checked.push(g);
       // MusicBrainz didn't answer in time (it limits how fast it can be asked): unchecked, so only used if needed.
-      if (info.failed && !vouched(g)) unsure.push(g);
+      if (info.failed && !vouched(g) && !g.votes) unsure.push(g);
       else if (!clash(g)) passed.push(g);
     }
     // Too few fit: top up with the unchecked ones, then the closest of the rest, rather than show a short list.
@@ -2383,6 +2448,7 @@ async function deepen(state, job, hear = SONGS_TO_HEAR) {
     const g = groups[i];
     if (g.heard >= hear) continue;
     check(job);
+    if (job.until && Date.now() > job.until) return;
     listFor(todo[todo.indexOf(g) + 3]);
     status(`Listening to more songs by ${g.name} (${i + 1} of ${groups.length})… Your list is ready; this only sharpens it. Cancel to stop here.`);
     const list = await listFor(g);
@@ -2432,71 +2498,87 @@ const fitsLevel = (key, lvl) => lvl.max === Infinity || (key in fans && fans[key
 const fanText = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M fans` : n >= 1e3 ? `${Math.round(n / 1e3)}K fans` : `${n} fans`;
 
 /* ---------- discovering new artists (Deezer's free related-artists data, Apple previews) ---------- */
-const DISCOVER_ARTISTS = 15, SONGS_PER_NEW = 2;
-async function discoverFrom(seedArtists, job, lvl = ANY, perSeed = DISCOVER_ARTISTS, songsPer = SONGS_PER_NEW) {
-  const mine = myArtists();
-  for (const artist of seedArtists.slice(0, MAX_PICKS)) {
-    // Remember discovery per size band (not per exact number), so small slider nudges don't redo it.
-    const key = "crate.disc." + norm(artist) + (lvl.max === Infinity ? "" : ".b" + Math.round(Math.log10(lvl.max) * 4));
-    let done = false;
-    try { done = !!localStorage.getItem(key); } catch {}
-    if (done && !recentLists.length && !taste.banned.length && !taste.passes.length) continue;
-    // Existing seeds can surface further related artists on subsequent searches.
-    const limit = done ? Math.min(3, perSeed) : perSeed;
-    check(job);
-    let related = [];
+// Every source below only suggests names, which costs a request or two. The scout adds up the suggestions
+// and listens to the most promising artists first, one song each, so a good list builds from the first
+// few seconds and no time goes to artists nobody vouched for.
+const SCOUT = phoneMode ? { artists: 14, enough: 8, ms: 40000, ahead: 1 } : { artists: 34, enough: 15, ms: 24000, ahead: 6 };
+function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists, onHeard = null } = {}) {
+  const found = new Map(), mine = myArtists(), recent = recentExclusions(), have = songsByArtist();
+  const started = Date.now();
+  let open = true, wake = [], heard = 0;
+  const poke = () => { wake.forEach((f) => f()); wake = []; };
+  const ready = (c) => !c.started && !have.has(c.key);
+  const best = () => { let top = null; for (const c of found.values()) if (ready(c) && (!top || c.votes > top.votes)) top = c; return top; };
+  const full = () => heard >= limit || (heard >= SCOUT.enough && Date.now() - started > SCOUT.ms);
+  async function hear(c) {
+    if (lvl.max !== Infinity) { if (!(c.key in fans)) await lookupFans([c.name]); if (!fitsLevel(c.key, lvl)) return false; }
+    const list = c.track ? [fromDeezer(c.track)] : await findArtistSongs(c.name, 3);
+    const options = list.filter((r) => primaryArtist(r.artist) === c.key && !blocked(r) && !recent.tracks.has(recording(r)));
+    for (const r of options.slice(0, 2)) if (songs.has(r.id) || await listenTo(r, job, { discovered: true, foundVia: c.via })) return true;
+    return false;
+  }
+  async function lane() {
+    while (!full()) {
+      check(job);
+      const c = best();
+      if (!c) {
+        if (!open && ![...found.values()].some((x) => x.busy)) return;
+        await new Promise((r) => { wake.push(r); setTimeout(r, 400); });
+        continue;
+      }
+      c.started = c.busy = true;
+      try { if (await hear(c)) { heard++; updateStat(); await onHeard?.(heard, c); } }
+      catch (e) { if (isCancel(e)) throw e; }
+      finally { c.busy = false; poke(); }
+    }
+  }
+  return {
+    job, found, lvl,
+    get heard() { return heard; },
+    add(name, votes, via, track = null) {
+      const key = primaryArtist(name);
+      if (!key || seedKeys.has(key) || mine.has(key) || taste.banned.includes(key) || recent.artists.has(key) || key === "various artists") return;
+      const c = found.get(key) || { key, name: artistHead(name), votes: 0, via, track: null };
+      c.votes += votes; c.track ||= track;
+      found.set(key, c); poke();
+    },
+    // How strongly the sources agree on each artist, 0 to 1. Feeds the ranking alongside the sound itself.
+    votes: () => new Map([...found].map(([k, c]) => [k, Math.min(1, c.votes / 1.6)])),
+    close() { open = false; poke(); },
+    // Finish as soon as enough artists are heard, even if a slow source is still looking.
+    async run(sources) {
+      const all = Promise.resolve(sources).finally(() => { open = false; poke(); });
+      all.catch(() => {});
+      await Promise.all(Array.from({ length: SCOUT.ahead }, lane));
+      await Promise.race([all, sleep(1500)]);
+      check(job);
+    },
+  };
+}
+const DISCOVER_ARTISTS = 20;
+// Deezer's "related artists", closest first.
+async function discoverFrom(scout, seedArtists, lvl = ANY) {
+  const { job } = scout;
+  await Promise.all(seedArtists.slice(0, MAX_PICKS).map(async (artist) => {
     try {
-      status(`Finding artists related to ${artist}…`);
       const found = await deezerArtist(artist);
       const hit = found.exact || found.first;
-      if (!hit) continue;
+      check(job);
+      if (!hit) return;
       let pool = await deezerRelated(hit.id);
+      const suggest = (list, top) => list.filter((a) => a.nb_fan <= lvl.max).slice(0, DISCOVER_ARTISTS)
+        .forEach((a, i) => scout.add(a.name, top - 0.6 * top * i / DISCOVER_ARTISTS, "related"));
+      suggest(pool, 1);
       if (lvl.max !== Infinity && pool.filter((a) => a.nb_fan <= lvl.max).length < 8) {
         // Not enough small artists one step away: look at who's related to the smallest of them.
-        status(`Digging deeper for smaller artists like ${artist}…`);
-        for (const a of [...pool].sort((x, y) => x.nb_fan - y.nb_fan).slice(0, 4)) {
-          check(job);
-          pool = pool.concat(await deezerRelated(a.id));
-        }
+        for (const a of [...pool].sort((x, y) => x.nb_fan - y.nb_fan).slice(0, 5)) { check(job); suggest(await deezerRelated(a.id), 0.6); }
       }
       saveFans();
-      related = [...new Map(pool.filter((a) => a.nb_fan <= lvl.max).map((a) => [norm(a.name), a])).values()]
-        .map((a) => a.name).filter((n) => !mine.has(primaryArtist(n)) && primaryArtist(n) !== primaryArtist(artist));
-      check(job);
-    } catch (e) { if (isCancel(e)) throw e; continue; } // discovery is a bonus; never block the search on it
-    const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
-    const todo = related.filter(n => !have.has(primaryArtist(n)) && !taste.banned.includes(primaryArtist(n))).slice(0, limit);
-    let k = 0;
-    for (const name of todo) {
-      check(job);
-      k++;
-      status(`Discovering new artists like ${artist}: listening to ${name} (${k} of ${todo.length})…`);
-      try { await listenToAll(await findArtistSongs(name, songsPer), job, { discovered: true, foundVia:"related" }); } catch (e) { if (isCancel(e)) throw e; }
-      updateStat();
-    }
-    try { localStorage.setItem(key, String(Date.now())); } catch {}
-  }
+    } catch (e) { if (isCancel(e)) throw e; } // discovery is a bonus; never block the search on it
+  }));
 }
 
 /* ---------- finding artists from the description itself ---------- */
-// Listen to one song from each of these Deezer tracks' artists, skipping artists Crate already knows.
-async function listenToTracks(tracks, job, label, max) {
-  const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
-  const mine = myArtists();
-  const seen = new Set(), todo = [];
-  for (const t of tracks) {
-    const k = primaryArtist(t.artist?.name || "");
-    if (!k || have.has(k) || mine.has(k) || seen.has(k) || !t.preview || taste.banned.includes(k)) continue;
-    seen.add(k); todo.push(t);
-    if (todo.length >= max) break;
-  }
-  check(job);
-  if (todo.length) status(`${label} · Listening to ${todo.length} artists…`);
-  await listenToAll(todo.map(t => fromDeezer(t)), job, {discovered:true,foundVia:"playlist"});
-  check(job);
-  updateStat();
-  return todo.length;
-}
 // Turn the breakdown into searches people actually name playlists after: styles, mood + style, the moment it fits.
 function descQueries(profile) {
   const top = (cat, n) => strongest(profile, cat, n, 1, 0.3).map((t) => t.w);
@@ -2507,20 +2589,17 @@ function descQueries(profile) {
   return [...new Set(q.filter(Boolean))].slice(0, 5);
 }
 // Method 1: search Deezer's human-made playlists for the description and listen to new artists on them.
-async function discoverByDescription(profile, job, lvl, tags = [], year = null) {
+async function discoverByDescription(scout, profile, tags = [], year = null, asked = null) {
+  const { job } = scout;
   const g = nameTags(tags, 3);
   const dec = year ? `${String(Math.floor(year / 10) * 10).slice(2)}s` : "";
-  const queries = g.length ? [...new Set([dec && `${dec} ${g[0]}`, g[0], dec && g[1] && `${dec} ${g[1]}`, g[1], g[2]].filter(Boolean))].slice(0, 4) : descQueries(profile);
+  const queries = asked ? asked : g.length ? [...new Set([dec && `${dec} ${g[0]}`, g[0], dec && g[1] && `${dec} ${g[1]}`, g[1], g[2]].filter(Boolean))].slice(0, 4) : descQueries(profile);
   const counts = new Map(), byArtist = new Map();
   const ids = new Set();
-  for (const q of queries) {
-    check(job);
-    status(`Searching playlists for "${q}"…`);
-    try {
-      const pl = await jsonp(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(q)}&limit=3&output=jsonp`);
-      for (const p of (pl.data || []).slice(0, 2)) if (p.id) ids.add(String(p.id));
-    } catch (e) { if (isCancel(e)) throw e; }
-  }
+  check(job);
+  const searches = await Promise.allSettled(queries.map((q) => jsonp(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(q)}&limit=3&output=jsonp`)));
+  check(job);
+  for (const r of searches) for (const p of (r.value?.data || []).slice(0, 2)) if (p.id) ids.add(String(p.id));
   // Fetch two playlists at a time. Each playlist gets one vote per artist,
   // even if several queries found it or it contains an artist's whole album.
   const unique = [...ids];
@@ -2544,16 +2623,9 @@ async function discoverByDescription(profile, job, lvl, tags = [], year = null) 
       }
     }
   }
-  // Artists on several matching playlists first; a little shuffle so each search brings fresh faces.
-  let ranked = [...byArtist.entries()].map(([k, t]) => ({ k, t, c: counts.get(k) + Math.random() * 0.9 })).sort((a, b) => b.c - a.c);
-  const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
-  ranked = ranked.filter((x) => !have.has(x.k)).slice(0, 40);
-  if (lvl.max !== Infinity) {
-    status("Checking how big the playlist artists are…");
-    await lookupFans(ranked.map((x) => x.t.artist.name));
-    ranked = ranked.filter((x) => fitsLevel(x.k, lvl));
-  }
-  return listenToTracks(ranked.map((x) => x.t), job, "Finding artists that fit the description", 10);
+  // Artists on several matching playlists first; ties keep the playlists' own order, so results are repeatable.
+  [...byArtist.entries()].map(([k, t], i) => ({ t, c: counts.get(k), i })).sort((a, b) => b.c - a.c || a.i - b.i).slice(0, 40)
+    .forEach(({ t, c }) => scout.add(t.artist.name, 0.3 * Math.min(4, c), "playlist", t));
 }
 /* ---------- producers ---------- */
 // Producers tend to stay in one sound, so other artists a song's producer worked with are strong leads.
@@ -2616,7 +2688,8 @@ function sourceShift() {
   const p = rate("producer"), l = rate("audience");
   return p == null || l == null || Math.abs(p-l)<0.35 ? 0 : Math.sign(p-l);
 }
-async function discoverByProducers(seeds, job, lvl, max = 8 + sourceShift()) {
+async function discoverByProducers(scout, seeds) {
+  const { job } = scout;
   const links = new Map(), credits = [];
   const list = seeds.filter(Boolean).slice(0, 6), until = Date.now() + 30000;
   let k = 0;
@@ -2624,7 +2697,6 @@ async function discoverByProducers(seeds, job, lvl, max = 8 + sourceShift()) {
     if (Date.now() > until) break; // Wikidata is slow today: the rest of the search matters more
     check(job);
     k++;
-    status(`Looking up who produced "${s.title}" (${k} of ${list.length})…`);
     const ps = await producersOf(s.title, s.artist);
     check(job);
     for (const p of ps || []) {
@@ -2632,23 +2704,8 @@ async function discoverByProducers(seeds, job, lvl, max = 8 + sourceShift()) {
       for (const n of p.artists) { const key = primaryArtist(n); if (key && !links.has(key)) links.set(key, { producer: p.name, name: n }); }
     }
   }
-  const mine = myArtists(), seedKeys = new Set(list.map((s) => primaryArtist(s.artist)));
-  for (const key of seedKeys) links.delete(key);
-  let cands = [...links.entries()].filter(([key]) => !mine.has(key)).slice(0, 30);
-  if (lvl.max !== Infinity && cands.length) {
-    try { await lookupFans(cands.map(([, v]) => v.name)); } catch (e) { if (isCancel(e)) throw e; }
-    cands = cands.filter(([key]) => fitsLevel(key, lvl));
-  }
-  const have = new Set([...songs.values()].map((x) => primaryArtist(x.artist)));
-  const todo = cands.filter(([key]) => !have.has(key) && !taste.banned.includes(key)).slice(0, max);
-  let n = 0;
-  for (const [, v] of todo) {
-    check(job);
-    n++;
-    status(`Same producer: listening to ${v.name}, who also worked with ${v.producer} (${n} of ${todo.length})…`);
-    try { await listenToAll(await findArtistSongs(v.name, 2), job, { discovered: true, foundVia:"producer" }); } catch (e) { if (isCancel(e)) throw e; }
-  }
-  updateStat();
+  // A producer's whole client list is a wide net, so each name counts for a little until something else agrees.
+  [...links.values()].slice(0, 30).forEach((v, i) => scout.add(v.name, (0.4 - 0.008 * i) * (1 + 0.2 * sourceShift()), "producer"));
   return { links: new Map([...links].map(([key, v]) => [key, v.producer])), credits };
 }
 /* ---------- ListenBrainz: artists real listeners play in the same sessions ---------- */
@@ -2670,14 +2727,14 @@ async function lbSimilar(mbid) {
 }
 // Listen to the artists your artists' listeners also play. Returns how strongly each artist is linked
 // (0 to 1, higher when several of your artists point to them) and which of your artists links them.
-async function discoverByListeners(seedNames, job, lvl, max = 10 - sourceShift()) {
+async function discoverByListeners(scout, seedNames) {
+  const { job } = scout;
   const links = new Map();
   const seeds = [...new Map(seedNames.filter(Boolean).map((n) => [primaryArtist(n), artistHead(n)])).values()].slice(0, 5);
   let k = 0;
   for (const name of seeds) {
     check(job);
     k++;
-    status(`Seeing what people who play ${name} also play (${k} of ${seeds.length})…`);
     const info = await mbArtist(name, false, true);
     check(job);
     if (!info.id) continue;
@@ -2690,55 +2747,23 @@ async function discoverByListeners(seedNames, job, lvl, max = 10 - sourceShift()
       if (x / seeds.length > 0) links.set(key, cur);
     }
   }
-  const mine = myArtists(), seedKeys = new Set(seeds.map(primaryArtist));
-  for (const key of seedKeys) links.delete(key);
-  let cands = [...links.entries()].filter(([key]) => !mine.has(key)).sort((a, b) => b[1].strength - a[1].strength).slice(0, 30);
-  if (lvl.max !== Infinity && cands.length) {
-    await lookupFans(cands.map(([, v]) => v.name));
-    check(job);
-    cands = cands.filter(([key]) => fitsLevel(key, lvl));
-  }
-  const have = songsByArtist();
-  const todo = cands.filter(([key]) => !have.has(key) && !taste.banned.includes(key)).slice(0, max);
-  let n = 0;
-  for (const [, v] of todo) {
-    check(job);
-    n++;
-    status(`Listeners also play: listening to ${v.name} (${n} of ${todo.length})…`);
-    try { await listenToAll(await findArtistSongs(v.name, 2), job, { discovered: true, foundVia:"audience" }); } catch (e) { if (isCancel(e)) throw e; }
-  }
-  updateStat();
+  for (const key of new Set(seeds.map(primaryArtist))) links.delete(key);
+  [...links.values()].sort((a, b) => b.strength - a.strength).slice(0, 30)
+    .forEach((v) => scout.add(v.name, (0.3 + 0.9 * Math.min(1, v.strength)) * (1 - 0.1 * sourceShift()), "audience"));
   return new Map([...links].map(([key, v]) => [key, { strength: Math.min(1, v.strength), seed: v.seed }]));
 }
 // Method 2: follow the vibe outward from the best new matches to the artists related to them.
-async function snowball(groups, job, lvl) {
+async function snowball(scout, groups, lvl) {
   const seeds = groups.filter((g) => g.isNew).slice(0, 3);
-  const pool = [];
-  for (const g of seeds) {
-    const key = "crate.snow." + g.key + (lvl.max === Infinity ? "" : ".b" + Math.round(Math.log10(lvl.max) * 4));
-    try { if (localStorage.getItem(key)) continue; } catch {}
-    check(job);
-    status(`Following the trail from ${g.name}…`);
+  await Promise.all(seeds.map(async (g) => {
     try {
       const found = await deezerArtist(g.name);
-      const hit = found.exact || found.first;
-      if (!hit) continue;
-      for (const a of (await deezerRelated(hit.id)).slice(0, 20)) if (a.nb_fan <= lvl.max) pool.push(a);
-      try { localStorage.setItem(key, "1"); } catch {}
+      if (!found.exact) return;
+      const pool = (await deezerRelated(found.exact.id)).filter((a) => a.nb_fan <= lvl.max).slice(0, 12);
+      pool.forEach((a, i) => scout.add(a.name, 0.5 - 0.025 * i, "snowball"));
     } catch (e) { if (isCancel(e)) throw e; }
-  }
+  }));
   saveFans();
-  const have = new Set([...songs.values()].map((s) => primaryArtist(s.artist)));
-  const names = [...new Map(pool.filter((a) => !have.has(primaryArtist(a.name))).map((a) => [primaryArtist(a.name), a.name])).values()].slice(0, 6);
-  let n = 0;
-  for (const name of names) {
-    check(job);
-    n++;
-    status(`Following the trail: listening to ${name} (${n} of ${names.length})…`);
-    try { await listenToAll(await findArtistSongs(name, 1), job, { discovered: true, foundVia:"snowball" }); } catch (e) { if (isCancel(e)) throw e; }
-  }
-  updateStat();
-  return names.length;
 }
 // Method 5: remember who you've been shown, so repeat searches surface new artists.
 let shownBefore = {};
@@ -2903,7 +2928,8 @@ async function findSongs(automatic) {
   // A new search while one is running replaces it: stop the old one first.
   if (finding && findJob) {
     findJob.cancelled = true;
-    resetAudioWorker();
+    stopListening();
+    findJob.stop?.();
     try { await findRun; } catch {}
   }
   let done;
@@ -2911,6 +2937,9 @@ async function findSongs(automatic) {
   let target, targets = null, exclude = new Set(), descProfile = null, descTags = [], descYear = null;
   $("sameS").classList.add("hidden"); $("sameList").textContent = "";
   const job = (findJob = { cancelled: false, automatic });
+  // Cancelling answers at once, even while a music service is still thinking.
+  const stopped = new Promise((_, no) => { job.stop = () => no(new Cancelled()); });
+  stopped.catch(() => {});
   const find = $("find");
   find.disabled = true;
   $("autoNotice").textContent = automatic ? "Finding similar songs…" : "";
@@ -2921,7 +2950,10 @@ async function findSongs(automatic) {
   let prodLinks = null, prodCredits = [], lbLinks = null;
   clearTimeout(suggestTimer); suggestSeq++; $("suggest").classList.add("hidden"); // drop any late suggestions
   try {
-    if (tab === "lib") {
+    await Promise.race([stopped, (async () => {
+    const mode = tab, lvl = levelNow(), text = $("desc").value.trim();
+    let suggest = null; // where to look for artists, once there's a sound to match
+    if (mode === "lib") {
       // Text still in the search box means the person wants that song: use it, not an older pick.
       if (pickJobs.length) { status("Finishing the songs you added…"); await Promise.allSettled(pickJobs); check(job); }
       const typed = $("libSearch").value.trim();
@@ -2933,109 +2965,126 @@ async function findSongs(automatic) {
         check(job);
       }
       if (!picked.length) throw new Error("Type a song (and artist) to search from.");
-      // Allow a first song to reach the existing related-artist discovery steps.
       focus = [...focusTraits];
       picked.forEach((id) => exclude.add(id));
-      status(picked.length > 1 ? "Reading your songs closely…" : "Reading your song closely…");
-      try {
-        const bs = await Promise.all(picked.map((id) => describeSong(id)));
-        descProfile = blendProfiles(bs.flatMap((b,i) => Array(pickWeight.get(picked[i]) || 1).fill(b.profile)));
-        descTags = mergeTags(bs.map((b) => b.tags || []).filter((t) => t.length));
-        const ys = bs.map((b) => b.year).filter(Boolean);
-        descYear = ys.length ? Math.round(ys.reduce((a, b) => a + b, 0) / ys.length) : null;
-      } catch (e) { if (isCancel(e)) throw e; }
-      check(job);
-      ({ target, targets } = seedVectors()); // after the second clip has been heard
-      saveVibe([...picked], focus);
-      // Shared producers, listener overlap and related artists don't depend on each other: look them up together.
-      status("Finding related artists, shared producers and what fans also play…");
-      const seedSongs = picked.map((id) => songs.get(id));
-      const [pr, lb] = await Promise.all([
-        discoverByProducers(seedSongs, job, levelNow()),
-        discoverByListeners(seedSongs.map((s) => s.artist), job, levelNow()),
-        discoverFrom([...new Set(seedSongs.map((s) => s.artist))], job, levelNow()),
-      ]);
-      ({ links: prodLinks, credits: prodCredits } = pr);
-      lbLinks = lb;
-    } else if (tab === "text" && !songs.size) {
-      throw new Error("Add some artists in Library before searching by description.");
-    } else if (tab === "file") {
+    } else if (mode === "file") {
       if (!seedFile) throw new Error("Choose a song file first.");
       status("Listening to your file…");
       target = await embedAudio(await seedFile.arrayBuffer());
       check(job);
       try {
-        status("Reading your file closely…");
         const vecs = await getTraitVecs();
-        descProfile = profileOf(target, vecs, traitStats(vecs));
+        const stats = traitStats(vecs);
         let m = null; try { m = await measureBuffer(await seedFile.arrayBuffer()); } catch {}
+        descProfile = groundProfile(profileOf(target, vecs, stats), m);
         showFileBreakdown({ ...composeBreakdown({ title: seedFile.name.replace(/\.[^.]+$/, ""), artist: "your file" }, descProfile, m), profile: descProfile, title: seedFile.name, artist: "your file" });
       } catch (e) { if (isCancel(e)) throw e; }
       check(job);
     } else {
-      const text = $("desc").value.trim();
       if (!text) throw new Error("Describe the sound you're after.");
       status("Reading your description…");
       try { target = await textVector(text); } catch (error) {
-        if (!phoneMode || isCancel(error)) throw error;
+        if (isCancel(error)) throw error;
         const ids = traitsForWords(text.toLowerCase());
-        if (!ids.length) throw new Error("On mobile, try a specific musical quality like jazz, acoustic guitar or dreamy vocals.");
+        if (!ids.length) throw new Error("Try a specific musical quality, like jazz, acoustic guitar or dreamy vocals.");
         const vecs = await getTraitVecs();
         target = average(ids.map(i => vecs[i]));
       }
       check(job);
     }
-    const seedKeys = new Set(tab === "lib" ? picked.map((id) => primaryArtist(songs.get(id).artist)) : []);
-    const lvl = levelNow();
-    let desc = null;
-    if (descProfile) {
-      if (tab !== "text") await discoverByDescription(descProfile, job, lvl, descTags, descYear);
-      check(job);
-      const vecs = await getTraitVecs();
-      const g = nameTags(descTags, 3);
-      const sentence = [...focus.map(i => ALL_TRAITS[i].p), descYear && g.length ? `${Math.floor(descYear / 10) * 10}s ${g.join(", ")}` : g.join(", "),
-        ...descWeights(descProfile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
-      let textEmb = null;
-      try { status("Matching songs against the written description…"); textEmb = await textVector(sentence); } catch (e) { if (isCancel(e)) throw e; }
-      check(job);
-      desc = { vecs, focus, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, tune: activeTune() };
-    }
-    if (!desc && focus.length) {
-      desc = { vecs:await getTraitVecs(), focus, weights:[], tags:[], producers:prodLinks, listeners:lbLinks };
-      check(job);
-    }
-    const spread = targets && blendMode === "each";
-    const pickN = spread ? DISCOVER_N + 8 : DISCOVER_N;
-    let { groups, scorer, shortBy, pool, recent } = await pickArtists(target, exclude, seedKeys, lvl, desc, undefined, pickN, targets, job);
+    const seedIds = mode === "lib" ? [...picked] : [];
+    const seedSongs = seedIds.map((id) => songs.get(id)).filter(Boolean);
+    const seedKeys = new Set(seedSongs.map((s) => primaryArtist(s.artist)));
+    const vecs = await getTraitVecs();
     check(job);
-    if (desc && groups.length) {
-      // Follow the best new matches outward, then pick again with the bigger pool.
-      const added = await snowball(groups, job, lvl);
+    const spread = () => targets && blendMode === "each";
+    const label = mode === "lib" ? seedSongs.map((s) => `"${s.title}" by ${s.artist}`).join(", ") : mode === "file" ? `the file "${seedFile.name}"` : `the description "${text}"`;
+    // Rank whatever has been heard so far. The first lists use only what's already known; the last one may
+    // wait a few seconds for genre tags.
+    let state = null, busy = false, lastDraw = 0;
+    const rank = async (final) => {
+      if (mode === "lib") ({ target, targets } = seedVectors()); // the seed's own fingerprint sharpens as its second clip is heard
+      const weights = descProfile ? withTaste(descWeights(descProfile, descTags.length > 0)) : [];
+      const desc = { vecs, focus, weights, textEmb: describedVector(descProfile ? descWeights(descProfile, descTags.length > 0) : [], descTags, focus, vecs),
+        tags: descTags, year: descYear, many: seedIds.length > 1, producers: prodLinks, listeners: lbLinks, votes: scout.votes(), tune: activeTune() };
+      const useDesc = mode !== "text" || focus.length ? desc : null;
+      const pickN = spread() ? DISCOVER_N + 8 : DISCOVER_N;
+      const r = await pickArtists(target, exclude, seedKeys, lvl, useDesc, undefined, pickN, targets, job, final ? 5000 : 0);
       check(job);
-      if (added) ({ groups, scorer, shortBy, pool, recent } = await pickArtists(target, exclude, seedKeys, lvl, desc, undefined, pickN, targets, job));
-      check(job);
+      // While filling in, show only artists new to the listener: the ones they know are a last resort.
+      if (!final) r.groups = r.groups.filter((g) => g.isNew);
+      let groups = spread() ? shareOut(r.groups, seedIds, DISCOVER_N) : r.groups.slice(0, DISCOVER_N);
+      const first = !state;
+      if (first) state = { skip: new Set(), seedIds, seedKeys, lvl, isText: mode === "text", groups: [], early: true, touched: false };
+      const kept = state.touched ? state.groups.length : 0;
+      // Once someone is playing or rating, nothing they can see moves: better finds join at the end.
+      if (kept) { const have = new Set(state.groups.map((g) => g.key)); groups = [...state.groups, ...groups.filter((g) => !have.has(g.key))].slice(0, DISCOVER_N); }
+      Object.assign(state, { recent: r.recent, scorer: r.scorer, pool: r.pool, shortBy: r.shortBy, groups, exclude, desc: useDesc, target, targets, blend: targets ? blendMode : null, early: !final });
+      if (!groups.length) return;
+      lastSearch = { target, state, mode, seedLabel: label };
+      renderResults(state, null, kept);
+      if (!job.shown) { job.shown = true; job.firstAt = Date.now(); $("autoNotice").textContent = ""; if (inView("search") && !job.quiet) showFirst(); }
+    };
+    const scout = makeScout(job, { lvl, seedKeys, onHeard: async (n) => {
+      status(state?.groups.length ? `${state.groups.length} good match${state.groups.length === 1 ? "" : "es"} so far. Still listening (${n} new artists heard)…` : `Listening to artists like yours (${n} heard)…`);
+      if (n === 8 && state?.groups.length) snowballing = snowball(scout, state.groups, lvl).catch(() => {});
+      if (n < 3 || busy || (Date.now() - lastDraw < 1200)) return;
+      busy = true;
+      try { await rank(false); } finally { busy = false; lastDraw = Date.now(); }
+    } });
+    let snowballing = null;
+    const sources = [];
+    if (mode === "lib") {
+      status(seedIds.length > 1 ? "Finding artists who share these songs' sound…" : "Finding artists who share this song's sound…");
+      const described = (async () => {
+        const bs = (await Promise.allSettled(seedIds.map((id) => describeSong(id)))).flatMap((r, i) => r.status === "fulfilled" ? [{ b: r.value, id: seedIds[i] }] : []);
+        if (!bs.length) return;
+        descProfile = blendProfiles(bs.flatMap(({ b, id }) => Array(pickWeight.get(id) || 1).fill(b.profile)));
+        descTags = mergeTags(bs.map(({ b }) => b.tags || []).filter((t) => t.length));
+        const ys = bs.map(({ b }) => b.year).filter(Boolean);
+        descYear = ys.length ? Math.round(ys.reduce((a, b) => a + b, 0) / ys.length) : null;
+        check(job);
+        saveVibe([...seedIds], focus);
+        await discoverByDescription(scout, descProfile, descTags, descYear);
+      })();
+      sources.push(described,
+        discoverFrom(scout, [...new Set(seedSongs.map((s) => s.artist))], lvl),
+        discoverByProducers(scout, seedSongs).then((x) => { prodLinks = x.links; prodCredits = x.credits; }),
+        discoverByListeners(scout, seedSongs.map((s) => s.artist)).then((x) => { lbLinks = x; }));
+    } else if (mode === "file") {
+      status("Finding artists who share this sound…");
+      if (descProfile) sources.push(discoverByDescription(scout, descProfile));
+    } else {
+      status("Finding artists that fit your description…");
+      const words = traitsForWords(text.toLowerCase()).map((i) => ALL_TRAITS[i].w);
+      sources.push(discoverByDescription(scout, [], [], null, [...new Set([text.slice(0, 60), ...words.slice(0, 2), words.length > 1 ? words.slice(0, 2).join(" ") : ""].filter(Boolean))].slice(0, 4)));
     }
-    const seedIds = tab === "lib" ? [...picked] : [];
-    groups = spread ? shareOut(groups, seedIds, DISCOVER_N) : groups.slice(0, DISCOVER_N);
-    const state = { recent, groups, scorer, exclude, desc, target, targets, seedIds, blend: targets ? blendMode : null, seedKeys, lvl, skip: new Set(), isText: tab === "text", pool };
-    lastSearch = { target, state, mode: tab, seedLabel: tab === "lib" ? picked.map((id) => `"${songs.get(id).title}" by ${songs.get(id).artist}`).join(", ") : tab === "file" ? `the file "${seedFile.name}"` : `the description "${$("desc").value.trim()}"` };
-    renderResults(state);
-    if (!groups.length) throw new Error("No fresh matches yet. Add artists in Library or clear recent lists under Recommendation history.");
-    job.shown = true;
-    $("autoNotice").textContent = "";
+    await scout.run(Promise.allSettled(sources));
+    if (snowballing) await Promise.race([snowballing, sleep(500)]);
+    while (busy) await sleep(20);
+    status(job.shown ? "Checking the final order…" : "Choosing your picks…");
+    await rank(true);
+    if (!state?.groups.length) throw new Error("No fresh matches yet. Try another song, or clear recent lists under Library → Recommendation history.");
+    const { groups, shortBy } = state;
     find.disabled = false;
     find.removeAttribute("aria-busy");
+    // The list is ready to use. A little more listening sharpens which song represents each artist.
+    job.until = Date.now() + 40000;
     await deepen(state, job, DISCOVER_HEAR);
     await deepenTop(state, job);
     if (seedIds.length) await sameArtistsDiscover(state, job);
     const nNew = groups.filter((g) => g.isNew).length;
-    const blend = (tab === "lib" && picked.length > 1 ? `${BLEND[blendMode].label}: ${picked.length} songs. ` : "") + (lvl.max !== Infinity ? `${lvl.label}. ` : "") +
+    const blend = (mode === "lib" && picked.length > 1 ? `${BLEND[blendMode].label}: ${picked.length} songs. ` : "") + (lvl.max !== Infinity ? `${lvl.label}. ` : "") +
       (shortBy ? `Only found ${DISCOVER_N - shortBy} artists that small so far, so the rest are the smallest close matches. ` : "");
     const prodNote = prodCredits.length ? ` Producer credits used: ${listWords([...new Set(prodCredits.map((c) => c.name))].slice(0, 4))}.` : "";
     status(nNew === groups.length ? `${blend}${groups.length} artists new to you, each with their songs ranked by how much you're likely to like them.${prodNote}` :
       `${nNew} new artists, plus ${groups.length - nNew} you know because Crate hasn't found enough new ones yet. Searching from more songs grows the pool.`);
+    })()]);
   } catch (e) {
     if (findJob !== job) return; // replaced by a newer search; let that one report
+    // Whatever is on screen when a search stops early is the finished list.
+    const st = lastSearch?.state;
+    if (job.shown && st?.early) { st.early = false; if (inView("search")) renderResults(st); }
     if ((isCancel(e) || job.cancelled) && job.shown) status("Stopped. Showing the songs Crate has listened to so far.");
     else if (isCancel(e) || job.cancelled) status("Search cancelled. Type a different song whenever you're ready.");
     else status(e.message, true);
@@ -3048,6 +3097,12 @@ async function findSongs(automatic) {
     }
     done();
   }
+}
+// Bring the first picks into view once, unless the person is busy with something else on the page.
+function showFirst() {
+  const box = $("results").getBoundingClientRect(), active = document.activeElement;
+  if (box.top < innerHeight * 0.75 || (active && active !== document.body && !$("find").contains(active) && active !== $("libSearch"))) return;
+  $("results").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
 }
 // Show the next 10 closest artists, leaving out the ones already shown for this search.
 $("moreArtists").addEventListener("click", async () => {
@@ -3079,7 +3134,8 @@ $("cancelFind").addEventListener("click", () => {
   if (!finding || !findJob) return;
   findJob.cancelled = true;
   if (pickJobs.length) cancelPicks();
-  resetAudioWorker();
+  stopListening();
+  findJob.stop?.();
   status("Cancelling…");
 });
 
@@ -3108,11 +3164,12 @@ function moreLabel(g) {
   if (g.open) return `Hide more by ${g.name}`;
   return g.alternative ? `Better match · More by ${g.name}` : `More by ${g.name}`;
 }
-function renderResults(state, onlyGroup = null) {
-  rememberList(state, "discover", state.groups.flatMap((g) => shownOf(g).map((x) => x.s)));
+function renderResults(state, onlyGroup = null, from = 0) {
+  // An early list is still filling in: only what ends up in the finished list counts as "already shown".
+  if (!state.early) rememberList(state, "discover", state.groups.flatMap((g) => shownOf(g).map((x) => x.s)));
   const ol = $("resultList");
   const existing = onlyGroup && Array.from(ol.children).find(el => el.dataset.key === onlyGroup.key);
-  if (!existing) ol.textContent = "";
+  if (!existing && !from) ol.textContent = "";
   const groups = state.groups;
   state.soundLines ||= {};
   $("results").classList.toggle("hidden", !groups.length || !inView("search"));
@@ -3127,7 +3184,7 @@ function renderResults(state, onlyGroup = null) {
   setTimeout(() => { renderFeedback("search"); paintButtons(); }, 0);
   const seeds = (state.seedIds || []).map((id) => songs.get(id)).filter(Boolean);
   groups.forEach((g, gi) => {
-    if (existing && g !== onlyGroup) return;
+    if ((existing && g !== onlyGroup) || gi < from) return;
     const x = g.songs[0];
     if (!x) return;
     const li = document.createElement("li"); li.className = "acard drow"; li.dataset.key = g.key;
@@ -3247,7 +3304,8 @@ async function deepenTop(state, job) {
   renderResults(state);
 }
 // Anything the person does with the results counts as using the list.
-function touchResults() { const st = lastSearch?.state; if (st && !$("results").classList.contains("hidden")) st.touched = true; }
+// (Scrolling down to a list that's still filling in is just reading, so it can keep improving.)
+function touchResults(e) { const st = lastSearch?.state; if (st && !$("results").classList.contains("hidden") && !(st.early && /wheel|touchmove/.test(e?.type))) st.touched = true; }
 ["pointerdown", "keydown", "focusin"].forEach((ev) => $("results").addEventListener(ev, touchResults));
 ["wheel", "touchmove"].forEach((ev) => window.addEventListener(ev, touchResults, { passive: true }));
 document.addEventListener("click", (e) => { if (e.target.closest?.("#player")) touchResults(); });
@@ -4190,29 +4248,22 @@ async function findForPlaylist(state, job) {
   const top = state.d.topArtists.slice(0, 4).map(([a]) => a);
   // Producers: one song from each of the playlist's main artists.
   const prodSeeds = state.d.topArtists.slice(0, 5).map(([a]) => state.d.list.find((s) => artistHead(s.artist) === a)).filter(Boolean);
-  const [pr,lb] = await Promise.all([
-    discoverByProducers(prodSeeds,job,lvl),
-    discoverByListeners(state.d.topArtists.slice(0,5).map(([a]) => a),job,lvl),
-    discoverFrom(top,job,lvl,6,1)
-  ]);
-  check(job);
-  await discoverByDescription(state.d.profile, job, lvl, state.d.tags, null);
-  check(job);
   const vecs = await getTraitVecs();
-  const g = nameTags(state.d.tags, 3);
-  const sentence = [g.join(", "), ...descWeights(state.d.profile, g.length > 0).filter((x) => x.z > 0).slice(0, 5).map((x) => ALL_TRAITS[x.i].p)].filter(Boolean).join(", ");
-  let textEmb = null;
-  try { plStatus("Matching songs against the playlist's description…"); textEmb = await textVector(sentence); } catch (e) { if (isCancel(e)) throw e; }
+  const weights = descWeights(state.d.profile, state.d.tags.length > 0);
+  let links = null, listeners = null;
+  const scout = makeScout(job, { lvl, seedKeys: state.seedKeys, limit: phoneMode ? 18 : 44,
+    onHeard: (n) => plStatus(`Listening to artists who fit this playlist (${n} heard)…`) });
+  plStatus("Finding artists who fit this playlist…");
+  await scout.run(Promise.allSettled([
+    discoverFrom(scout, top, lvl),
+    discoverByProducers(scout, prodSeeds).then((x) => { links = x.links; }),
+    discoverByListeners(scout, state.d.topArtists.slice(0, 5).map(([a]) => a)).then((x) => { listeners = x; }),
+    discoverByDescription(scout, state.d.profile, state.d.tags),
+  ]));
   check(job);
-  state.desc = { vecs, weights: withTaste(descWeights(state.d.profile, state.d.tags.length > 0)), textEmb, tags: state.d.tags, year: null, many: true, producers: pr.links, listeners: lb, tune: activeTune() };
-  const pick = () => pickArtists(state.target, state.exclude, state.seedKeys, lvl, state.desc, state.skip, PL_SHOW, state.targets, job);
-  let r = await pick();
-  check(job);
-  if (r.groups.length) {
-    const added = await snowball(r.groups, job, lvl);
-    check(job);
-    if (added) r = await pick();
-  }
+  state.desc = { vecs, weights: withTaste(weights), textEmb: describedVector(weights, state.d.tags, [], vecs), tags: state.d.tags, year: null, many: true, producers: links, listeners, votes: scout.votes(), tune: activeTune() };
+  plStatus("Choosing the best fits…");
+  const r = await pickArtists(state.target, state.exclude, state.seedKeys, lvl, state.desc, state.skip, PL_SHOW, state.targets, job);
   Object.assign(state, { groups: r.groups, scorer: r.scorer, pool: r.pool });
   state.recent = r.recent;
 }
@@ -4276,7 +4327,7 @@ async function runPlaylist(more, original = null) {
 }
 $("plFind").addEventListener("click", () => runPlaylist(false));
 $("plMore").addEventListener("click", () => { if (plState?.groups) runPlaylist(true); });
-$("plCancel").addEventListener("click", () => { if (!plBusy || !plJob) return; plJob.cancelled = true; resetAudioWorker(); plStatus("Cancelling…"); });
+$("plCancel").addEventListener("click", () => { if (!plBusy || !plJob) return; plJob.cancelled = true; stopListening(); plStatus("Cancelling…"); });
 $("plCopy").addEventListener("click", async () => {
   const items = [...(plState?.shownSongs || []), ...(plState?.same || [])];
   const text = items.map((x) => `${x.s.title} - ${x.s.artist}`).join("\n");
@@ -4456,7 +4507,7 @@ async function runFeedback(kind) {
   const running = finding ? findJob : plBusy ? plJob : null;
   if (running) {
     if (!running.shown) { $(f.status).textContent = "Wait for this search to show its results first."; return; }
-    running.cancelled = true; resetAudioWorker();
+    running.cancelled = true; stopListening(); running.stop?.();
     for (let i = 0; i < 50 && (finding || plBusy); i++) await sleep(200);
   }
   const job = { cancelled: false };
@@ -4511,11 +4562,12 @@ async function runFeedback(kind) {
     }
     st.target = target;
     if (dirArtists.length) {
-      await discoverFrom(dirArtists, job, lvl, 6, 1); check(job);
-      if (liked.length) {
-        const more = await discoverByListeners(dirArtists, job, lvl, 6); check(job);
-        desc.listeners = new Map([...(desc.listeners || []), ...more]);
-      }
+      const scout = makeScout(job, { lvl, seedKeys: st.seedKeys, limit: phoneMode ? 8 : 18, onHeard: (n) => say(`Listening to more artists in that direction (${n} heard)…`) });
+      let more = null;
+      await scout.run(Promise.allSettled([discoverFrom(scout, dirArtists, lvl), discoverByListeners(scout, dirArtists).then((x) => { more = x; })]));
+      check(job);
+      if (more && liked.length) desc.listeners = new Map([...(desc.listeners || []), ...more]);
+      desc.votes = new Map([...(desc.votes || []), ...scout.votes()]);
     }
     const n = kind === "search" ? DISCOVER_N : PL_SHOW;
     const allLiked = st.liked || [];
@@ -4816,6 +4868,7 @@ if (lite) {
   if (lite) return;
   dbh = await openDB();
   await loadAll();
+  carryForward();
   // Restore pre-upgrade dislikes across services when their metadata is available.
   taste.hidden ||= [];
   for (const id of taste.passes) {

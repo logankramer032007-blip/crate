@@ -54,8 +54,8 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
 <h2>How Crate works</h2>
 <h3>1. Start with music you love</h3><p>Choose up to five songs to blend their sound, upload audio or describe a mood. Type “audius: house” to search Audius alone.</p>
 <h3>2. Choose what matters</h3><p>Set an artist size using Deezer fan counts. Adjust the other sliders to influence ranking, or check No preference to ignore a slider.</p>
-<h3>3. Listen and refine</h3><p>Explore up to ten artists, preview songs and rate your picks. Add feedback to guide the next list. Manage your saved taste in Library.</p>
-<h3>On this device</h3><p>Crate analyzes audio locally by default. First use can download hundreds of megabytes of AI files. Explanations may need another 500 MB. Searches and playlist links use external music services. Your library and preferences stay in this browser.</p>
+<h3>3. Listen and refine</h3><p>Explore up to 15 new artists, preview songs and rate your picks. Add feedback to guide the next list. Manage your saved taste in Library.</p>
+<h3>On this device</h3><p>Crate analyzes audio locally by default. The first search downloads the listening AI once, about 78 MB. Searching by description needs a second one. Written reviews and explanations need about 500 MB more, and only download if you ask for them. Searches and playlist links use external music services. Your library and preferences stay in this browser.</p>
 <details><summary>Optional analysis server</summary>
 <p>Only connect a server you trust. Crate will send sound patterns from catalog previews to that server. These patterns can reveal the music. Uploaded files, descriptions and ratings stay local. If the server fails, this device takes over. Leave blank for local analysis.</p>
 <form id="cloudForm"><label>Crate server URL <input id="cloudURL" type="url" placeholder="https://your-space.hf.space"></label>
@@ -185,7 +185,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     </div>
   </div>
 
-  <div data-panel="text" class="hidden"><p class="hint">Descriptions search your saved music. <button class="linkish" id="toLibrary">Add music in Library</button></p>
+  <div data-panel="text" class="hidden"><p class="hint">Describe a sound and Crate finds new artists that fit. Your <button class="linkish" id="toLibrary">Library</button> is searched too.</p>
     <label for="desc">Describe the sound</label>
     <input type="text" id="desc" placeholder="e.g. whispery female vocals, sparse reverb-soaked keys, late at night">
   </div>
@@ -210,7 +210,7 @@ header p{color:var(--mute);margin:8px 0 0;max-width:600px}
     <button class="main" id="find"><span class="findLabel">Find similar songs</span></button>
     <button id="cancelFind" class="hidden">Cancel</button>
   </div>
-  <p class="note" id="mobileInfo">Your device analyzes the audio. The first audio model download is about 78 MB.</p>
+  <p class="note" id="mobileInfo">Your device analyzes the audio. The first search downloads its listening AI (about 78 MB), then it’s saved.</p>
   <p id="findStatus" role="status"></p>
   <ol id="lightResults" class="pllist" data-queue></ol>
   <div class="pbar hidden" id="findStatusBar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
@@ -544,6 +544,6 @@ body.hasplayer{padding-bottom:150px}
 
 <script src="learning.js?v=1"></script>
 <script src="dna.js?v=1"></script>
-<script type="module" src="app.js?v=71"></script>
+<script type="module" src="app.js?v=72"></script>
 </body>
 </html>

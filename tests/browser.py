@@ -93,7 +93,7 @@ with sync_playwright() as pw:
       return {neutral,unrelated,liked,passed,positive:focused(0),negative:focused(1),error};
     },
     async votes(){
-      const get=jsonp, listen=listenToTracks;
+      const get=jsonp;
       let requests=0;
       const track=name=>({artist:{name},preview:"preview"});
       try {
@@ -102,10 +102,10 @@ with sync_playwright() as pw:
           requests++;
           return {data:(url.includes("/1/")?["Solo","Solo","Solo","Shared"]:["Shared"]).map(track)};
         };
-        listenToTracks=async list=>list.map(t=>t.artist.name);
-        const order=await discoverByDescription([],{},ANY,[["rock",1],["pop",1]],2001);
+        const order=[];
+        await discoverByDescription({job:{},add:name=>order.push(name)},[],[["rock",1],["pop",1]],2001);
         return [requests,order];
-      } finally {jsonp=get;listenToTracks=listen}
+      } finally {jsonp=get}
     },
     async depthTest(pin){
     let calls=0;
