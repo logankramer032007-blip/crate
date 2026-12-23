@@ -35,11 +35,15 @@ function patch(w) {
     constructor(u, o) {
       super(u, o); const asked = new Map(), kind = String(u).includes("llm") ? "llm" : "clap";
       const post = this.postMessage.bind(this);
-      this.postMessage = (m, tr) => { asked.set(m.id, [m.type, performance.now()]); post(m, tr || []); };
+      this.postMessage = (m, tr) => { 
+        // &clips=1: also hear the first clip alone, to learn how much the second one changes the match.
+        if (q.has("clips") && m.type === "audio" && m.chunks.length === 2) { asked.set("one" + m.id, ["one-clip", performance.now()]); post({ id: "one" + m.id, type: "audio", chunks: [m.chunks[0].slice()] }); }
+        asked.set(m.id, [m.type, performance.now()]); post(m, tr || []); };
       this.addEventListener("message", ({ data }) => {
         if (data.type === "progress") { run.files[kind + ":" + data.file] = +(data.total / 1e6).toFixed(1); return; }
         const a = asked.get(data.id); if (!a) return; asked.delete(data.id);
         (run.ai[kind + "/" + a[0]] ||= []).push(Math.round(performance.now() - a[1]));
+        if (data.ok && q.has("clips") && data.embedding?.length === 512) (run.emb ||= {})[data.id] = data.embedding;
         if (!data.ok) run.errors.push(kind + ": " + data.error);
       });
     }
@@ -105,6 +109,27 @@ async function measure(w, song) {
   }
   run.done = at(); run.last = last; run.longestSilence = +(worst / 1000).toFixed(1); run.status = st.textContent.slice(0, 160);
   run.picks = picksOf(d);
+  if (run.emb) { run.clips = compareClips(run.emb); delete run.emb; }
+  if (q.has("stats")) await addStats(w);
+}
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+function compareClips(emb) {
+  const ids = Object.keys(emb).filter((k) => !k.startsWith("one") && emb["one" + k]), seed = emb[ids.shift()];
+  const a = ids.map((k) => dot(seed, emb["one" + k])), b = ids.map((k) => dot(seed, emb[k]));
+  const mean = (x) => x.reduce((p, c) => p + c, 0) / x.length, ma = mean(a), mb = mean(b);
+  const cov = mean(a.map((x, i) => (x - ma) * (b[i] - mb))), sd = (x, m) => Math.sqrt(mean(x.map((v) => (v - m) ** 2)));
+  const top = (x) => new Set(x.map((v, i) => [v, i]).sort((p, c) => c[0] - p[0]).slice(0, 15).map(([, i]) => i)), ta = top(a), tb = top(b);
+  return { n: ids.length, agree: +(cov / sd(a, ma) / sd(b, mb)).toFixed(3), top15: [...ta].filter((i) => tb.has(i)).length, same: +mean(ids.map((k) => dot(emb[k], emb["one" + k]))).toFixed(3) };
+}
+// &stats=1: how music in general scores on each quality, summed over every song heard in these searches.
+const stats = { n: 0, sum: null, sq: null, seen: new Set() };
+async function addStats(w) {
+  const raw = await (await fetch((q.get("app") || "../") + "phone-traits.json")).json();
+  const vecs = raw.vecs.map((s) => new Float32Array(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer));
+  const list = await new Promise((r) => { const o = indexedDB.open("crate"); o.onsuccess = () => { const g = o.result.transaction("songs").objectStore("songs").getAll(); g.onsuccess = () => { o.result.close(); r(g.result); }; }; });
+  stats.sum ||= vecs.map(() => 0); stats.sq ||= vecs.map(() => 0);
+  for (const s of list) { if (stats.seen.has(s.id)) continue; stats.seen.add(s.id); stats.n++; vecs.forEach((v, i) => { const x = dot(v, s.emb); stats.sum[i] += x; stats.sq[i] += x * x; }); }
+  $("stats").textContent = JSON.stringify({ n: stats.n, m: stats.sum.map((x) => +(x / stats.n).toFixed(4)), sd: stats.sum.map((x, i) => +Math.sqrt(stats.sq[i] / stats.n - (x / stats.n) ** 2).toFixed(4)) });
 }
 try {
   if (/^\/crate\//.test(location.pathname) && location.hostname.endsWith("github.io")) throw new Error("Not on the live site: this test clears saved data.");

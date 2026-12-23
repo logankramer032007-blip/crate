@@ -1597,7 +1597,7 @@ function describeSong(id, audioSource) {
       if (second.emb) { s.emb = average([s.emb, second.emb]); }
       await saveSong(s);
     }
-    const truth = s.source === "file" ? { tags: [], begin: null } : await mbArtist(artistHead(s.artist), true);
+    const truth = s.source === "file" ? { tags: [], begin: null } : await Promise.race([mbArtist(artistHead(s.artist), true), sleep(4500).then(() => ({ tags: [], begin: null, failed: true }))]);
     const vecs = await getTraitVecs();
     const stats = traitStats(vecs);
     let m = s.measure || null;
@@ -1612,10 +1612,11 @@ function describeSong(id, audioSource) {
     const mm = m || {};
     if (s.bpm) { mm.bpm = s.bpm; }
     const profile = groundProfile(profileOf(s.emb, vecs, stats), mm, truth.tags);
-    return { ...composeBreakdown(s, profile, Object.keys(mm).length ? mm : null, truth.tags), profile, tags: truth.tags, year: +s.year || null, title: s.title, artist: s.artist };
+    return { ...composeBreakdown(s, profile, Object.keys(mm).length ? mm : null, truth.tags), profile, tags: truth.tags, untagged: !!truth.failed, year: +s.year || null, title: s.title, artist: s.artist };
   })();
   breakdowns.set(id, p);
-  p.catch(() => breakdowns.delete(id));
+  // Read without its genre tags (that service was slow): look again next time.
+  p.then((b) => { if (b.untagged) breakdowns.delete(id); }, () => breakdowns.delete(id));
   return p;
 }
 
@@ -2518,14 +2519,18 @@ function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists
     return false;
   }
   async function lane() {
+    let idle = 0;
     while (!full()) {
       check(job);
       const c = best();
       if (!c) {
         if (!open && ![...found.values()].some((x) => x.busy)) return;
+        // Plenty heard and nothing new to try: don't sit waiting for a slow source.
+        if (heard >= SCOUT.enough && ++idle > 5) return;
         await new Promise((r) => { wake.push(r); setTimeout(r, 400); });
         continue;
       }
+      idle = 0;
       c.started = c.busy = true;
       try { if (await hear(c)) { heard++; updateStat(); await onHeard?.(heard, c); } }
       catch (e) { if (isCancel(e)) throw e; }
@@ -3009,7 +3014,7 @@ async function findSongs(automatic) {
         tags: descTags, year: descYear, many: seedIds.length > 1, producers: prodLinks, listeners: lbLinks, votes: scout.votes(), tune: activeTune() };
       const useDesc = mode !== "text" || focus.length ? desc : null;
       const pickN = spread() ? DISCOVER_N + 8 : DISCOVER_N;
-      const r = await pickArtists(target, exclude, seedKeys, lvl, useDesc, undefined, pickN, targets, job, final ? 5000 : 0);
+      const r = await pickArtists(target, exclude, seedKeys, lvl, useDesc, undefined, pickN, targets, job, final ? 3500 : 0);
       check(job);
       // While filling in, show only artists new to the listener: the ones they know are a last resort.
       if (!final) r.groups = r.groups.filter((g) => g.isNew);
