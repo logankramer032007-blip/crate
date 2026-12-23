@@ -2,7 +2,7 @@ const q = new URLSearchParams(location.search), $ = id => document.getElementByI
 const songs = (q.get("songs") || "Never Meant American Football").split(";;");
 const max = (+q.get("max") || 600) * 1000, block = q.get("block") && new RegExp(q.get("block"));
 const [slowRx, slowMs] = (q.get("delay") || "").split(",");
-const slow = slowRx && new RegExp(slowRx);
+const slow = slowRx ? new RegExp(slowRx) : null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const say = t => { $("state").textContent = t; };
 const report = [];
