@@ -2613,6 +2613,11 @@ async function discoverFrom(scout, seedArtists, lvl = ANY, exactly = {}) {
         const via = [...pool].sort((x, y) => x.nb_fan - y.nb_fan).slice(0, 5);
         for (const list of await Promise.all(via.map((a) => deezerRelated(a.id)))) suggest(list.filter((a) => a.nb_fan <= small), 0.8);
       }
+      // Searched this before? The nearest artists were just shown, so go on through the closest of them rather
+      // than drifting to a different sound.
+      const seen = recentExclusions().artists;
+      if (pool.slice(0, DISCOVER_ARTISTS).filter((a) => seen.has(primaryArtist(a.name))).length >= 4)
+        for (const list of await Promise.all(pool.filter((a) => seen.has(primaryArtist(a.name))).slice(0, 6).map((a) => deezerRelated(a.id)))) suggest(list, 0.85);
       saveFans();
     } catch (e) { if (isCancel(e)) throw e; } // discovery is a bonus; never block the search on it
   }));
