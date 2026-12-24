@@ -3058,7 +3058,8 @@ async function findSongs(automatic) {
       const r = await pickArtists(target, exclude, seedKeys, lvl, useDesc, undefined, pickN, targets, job, final ? 3500 : 0);
       check(job);
       // While filling in, show only artists new to the listener: the ones they know are a last resort.
-      if (!final) r.groups = r.groups.filter((g) => g.isNew);
+      // Artists left over from other searches need to be a clear match to appear this early.
+      if (!final) r.groups = r.groups.filter((g) => g.isNew && (scout.found.has(g.key) || g.songs[0].sim >= r.scorer.mean + 1.2 * r.scorer.scale));
       let groups = spread() ? shareOut(r.groups, seedIds, DISCOVER_N) : r.groups.slice(0, DISCOVER_N);
       const first = !state;
       if (first) state = { skip: new Set(), seedIds, seedKeys, lvl, isText: mode === "text", groups: [], early: true, touched: false };
