@@ -6,7 +6,12 @@ const slow = slowRx ? new RegExp(slowRx) : null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const say = t => { $("state").textContent = t; };
 const report = [];
-const show = () => { $("out").textContent = report.map(r => JSON.stringify(r)).join("\n"); };
+// One short block per search. &full=1 prints everything recorded.
+const show = () => { $("out").textContent = report.map((r) => q.has("full") ? JSON.stringify(r) : [
+  `## ${[].concat(r.song).join(" + ")} -> ${r.picked}`, `first ${r.first}s (${r.firstN}) | ten ${r.ten}s | ready ${r.ready}s | done ${r.done}s | silence ${r.longestSilence}s${r.timeout ? " | TIMEOUT" : ""}`,
+  `heard ${r.ai["clap/audio"]?.n} x ${r.ai["clap/audio"]?.mid}ms | MB ${Math.round(Object.values(r.files).reduce((a, b) => a + b, 0))} | ` + Object.entries(r.hosts).map(([h, c]) => `${h.replace(/^(www|api|cdn[a-z]*-preview|audio-ssl|labs\.api|query)\./, "")} ${c.n}${c.bad ? `(${c.bad} failed)` : ""}`).join(", "),
+  r.errors.length ? "errors: " + r.errors.join("; ").slice(0, 200) : "", r.clips ? "clips " + JSON.stringify(r.clips) : "", `reads: ${r.reads || ""}`,
+  "early: " + (r.firstPicks || []).join(", "), ...(r.picks || []).map((p, i) => `${i + 1}. ${p.a} - ${p.t} [${(p.i || "").replace(/New to you · /, "")}]${q.has("why") ? " " + p.w : ""}`)].filter(Boolean).join("\n")).join("\n\n"); };
 const DBS = ["crate", "crate-playlists", "crate-clap-q8-v1"];
 
 async function wipe(all) {
@@ -102,13 +107,14 @@ async function measure(w, song) {
     const n = d.querySelectorAll("#resultList > li").length;
     if (n && run.first == null && !d.querySelector("#results").classList.contains("hidden")) { run.first = at(); run.firstN = n; run.firstPicks = picksOf(d).map(p => p.a); }
     if (n >= 10 && run.ten == null) run.ten = at();
+    if (n && run.ready == null && /ready|new to you/.test(m)) run.ready = at();
     say(`${[].concat(song).join(" + ")}: ${at()}s, ${n} picks. ${m}`);
     const busy = !d.querySelector("#cancelFind").classList.contains("hidden") || !!d.querySelector("#picked .loading");
     if (!busy && at() > 2 && (n || st.classList.contains("err"))) break;
     if (performance.now() - t0 > max) { run.timeout = true; break; }
   }
   run.done = at(); run.last = last; run.longestSilence = +(worst / 1000).toFixed(1); run.status = st.textContent.slice(0, 160);
-  run.picks = picksOf(d);
+  run.picks = picksOf(d); run.reads = d.querySelector("#breakdowns .keys")?.textContent.replace("Crate matches on: ", "");
   if (run.emb) { run.clips = compareClips(run.emb); delete run.emb; }
   if (q.has("stats")) await addStats(w);
 }
@@ -143,5 +149,5 @@ try {
     run.cores = navigator.hardwareConcurrency; run.gpu = !!navigator.gpu;
     report.push(run); show();
   }
-  say("DONE");
+  say("FINISHED-ALL");
 } catch (e) { say("FAILED " + e.message); }
