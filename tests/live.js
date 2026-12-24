@@ -137,7 +137,7 @@ try {
   const list = q.has("blend") ? [songs] : songs;
   for (const [i, song] of list.entries()) {
     run = { song, ai: {}, files: {}, hosts: {}, errors: [] };
-    if (i && !q.has("keep")) { $("f").src = "about:blank"; await sleep(300); await wipe(false); }
+    if (i && !q.has("keep")) { $("f").onload = null; $("f").src = "about:blank"; await sleep(300); await wipe(false); }
     try { const { w, ms } = await open(); run.open = ms; await measure(w, song); } catch (e) { run.errors.push(e.message); }
     for (const k in run.ai) { const v = run.ai[k].sort((a, b) => a - b); run.ai[k] = { n: v.length, mid: v[v.length >> 1], sum: v.reduce((a, b) => a + b, 0) }; }
     run.cores = navigator.hardwareConcurrency; run.gpu = !!navigator.gpu;

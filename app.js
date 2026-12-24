@@ -564,39 +564,31 @@ $("addArtists").addEventListener("click", async () => {
   adding = true; stopFlag = false;
   $("addArtists").disabled = true; $("stopAdd").classList.remove("hidden");
   $("addLog").textContent = "";
-  let added = 0, corsHit = false;
+  let added = 0, missed = 0;
+  const job = { get cancelled() { return stopFlag; } };
   try {
     for (const name of names) {
       if (stopFlag) break;
-      let list;
-      try { list = await findArtistSongs(name, +$("perArtist").value); }
-      catch (e) { log(`${name}: ${e.message}`, true); continue; }
+      let list = [];
+      try { list = await findArtistSongs(name, +$("perArtist").value); } catch {}
       if (!list.length) { log(`${name}: not found on Apple Music or Deezer`, true); continue; }
       log(`${list[0].artist}: listening to ${list.length} songs…`);
-      for (const r of list) {
-        if (stopFlag) break;
-        if (songs.has(r.id)) continue;
-        try {
-          const res = await fetch(r.previewUrl);
-          if (!res.ok) throw new Error(`preview unavailable (${res.status})`);
-          const emb = await embedAudio(await res.arrayBuffer(), true);
-          await saveSong({ ...r, emb });
-          added++;
+      // Adding an artist by hand means they're one of yours, even if Crate had already come across them.
+      for (const r of list) { const s = songs.get(r.id); if (s?.discovered) { await saveSong({ ...s, discovered: false }); added++; } }
+      const fresh = list.filter((r) => !songs.has(r.id));
+      await Promise.all([0, 1, 2].map(async () => {
+        for (let r; !stopFlag && (r = fresh.shift());) {
+          // One preview that won't load is skipped; the rest carry on.
+          try { if (await listenTo(r, job)) added++; else missed++; } catch (e) { if (!isCancel(e)) missed++; }
           updateStat();
-        } catch (e) {
-          if (stopFlag) break;
-          if (e instanceof TypeError && !corsHit) {
-            corsHit = true;
-            log("This browser blocked downloading Apple's previews. You can still add your own music files below.", true);
-            stopFlag = true;
-          } else if (!(e instanceof TypeError)) log(`  ${r.title}: ${e.message}`, true);
         }
-      }
+      }));
+      if (missed >= 5 && !added) { log("Previews aren't loading right now. Check your connection, or add your own music files below.", true); break; }
     }
   } finally {
     adding = false;
     $("addArtists").disabled = false; $("stopAdd").classList.add("hidden");
-    log(stopFlag && !corsHit ? `Stopped. Kept the ${added} song${added === 1 ? "" : "s"} already added.` : `Done. Added ${added} song${added === 1 ? "" : "s"}.`);
+    log(stopFlag ? `Stopped. Kept the ${added} song${added === 1 ? "" : "s"} already added.` : `Done. Added ${added} song${added === 1 ? "" : "s"}${missed ? `; ${missed} had no preview available` : ""}.`);
   }
 });
 $("stopAdd").addEventListener("click", () => {
