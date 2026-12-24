@@ -149,5 +149,5 @@ try {
     run.cores = navigator.hardwareConcurrency; run.gpu = !!navigator.gpu;
     report.push(run); show();
   }
-  say("FINISHED-ALL");
+  $("f").onload = null; $("f").src = "about:blank"; await sleep(300); say("FINISHED-ALL");
 } catch (e) { say("FAILED " + e.message); }
