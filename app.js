@@ -399,6 +399,7 @@ const oldArtistKey = (name) => oldNorm(String(name || "").split(/,|&| feat\.?| f
 // A remix, live take or sped-up edit is a different recording from the original; "(feat. …)", "(Remastered)"
 // and "[Explicit]" are not.
 const VERSION = /\b(remix(?:es|ed)?|rmx|mix|edit|live|acoustic|unplugged|stripped|demo|instrumental|a ?cappella|karaoke|cover|tribute|sped up|speed up|slowed|reverb|nightcore|8d|orchestral|piano version|session|sessions|performance|version|rework|reprise|interlude|skit)\b/i;
+const IMITATION = /karaoke|カラオケ|노래방|tribute to|originally performed|original by|made famous by|in the style of|backing track/i;
 const PLAIN = /\b(radio edit|single version|album version|original mix|original version|single edit|explicit|clean|mono|stereo|taylor s version)\b/i;
 const versionOf = (title) => (String(title).match(/\([^)]*\)|\[[^\]]*\]|\s[-–—]\s.*$/g) || []).map(norm).filter((b) => VERSION.test(b) && !PLAIN.test(b)).join(" ");
 const bareSong = (title) => norm(String(title).replace(/\(.*?\)|\[.*?\]/g, "").replace(/\s[-–—]\s.*$/, (m) => (versionOf(m) || /remaster|version|edit|mono|stereo/i.test(m) ? "" : m))) || norm(title);
@@ -469,6 +470,7 @@ function rankSuggestions(words, limit, a, d, au) {
     }
     // The original before its remixes and live takes, unless that's what was asked for.
     if (versionOf(c.title) && !words.some((w) => VERSION.test(w))) score -= 2;
+    if (IMITATION.test(`${c.title} ${c.artist} ${c.album || ""}`) && !/karaoke|tribute|cover/i.test(words.join(" "))) score -= 12;
     if (foreign && c.source !== "audius") score += 7 * (1 - i / n);
     return score + weight * (1 - i / n); // each catalog's own popularity order, Deezer's weighted higher
   };
@@ -535,7 +537,7 @@ async function findArtistSongs(artist, count) {
     const seen = new Set(), out = [];
     // An artist's own originals come before remixes, live takes, sped-up edits and the Christmas songs that
     // fill everyone's charts each December.
-    const odd = (c) => !!versionOf(c.title) || holiday(c);
+    const odd = (c) => !!versionOf(c.title) || holiday(c) || IMITATION.test(`${c.title} ${c.artist}`);
     for (const c of [...list.filter((c) => !odd(c)), ...list.filter(odd)]) {
       const k = bareSong(c.title);
       if (seen.has(k)) continue; // skip the same song on a different release
