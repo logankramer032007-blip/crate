@@ -360,7 +360,7 @@ const fromApple = (r) => ({
   id: `am:${r.trackId}`, source: "apple", title: r.trackName, artist: r.artistName, album: r.collectionName || "",
   artwork: (r.artworkUrl100 || "").replace("100x100", "200x200"), previewUrl: r.previewUrl || "", appleUrl: r.trackViewUrl || "",
 });
-const fromDeezer = (t) => (learnWhole(t.artist?.name), {
+const fromDeezer = (t) => (learnWhole(t.artist?.name), { dzArtist: t.artist?.id,
   id: `dz:${t.id}`, source: "deezer", title: t.title, artist: t.artist?.name || "", album: t.album?.title || "",
   artwork: t.album?.cover_medium || "", previewUrl: t.preview || "", appleUrl: "",
 });
@@ -455,6 +455,9 @@ async function searchSongs(query, limit = 8, partial = null) {
 function rankSuggestions(words, limit, a, d, au) {
   const seen = new Map();
   const near = (w, list) => w.length >= 3 && list.some((x) => Math.abs(x.length - w.length) <= 1 && editDistance(w, x) <= 1);
+  // Catalogs often list Japanese, Korean or Russian songs under romanized names, so no word will match. Their
+  // own search already understood the question: trust its order.
+  const foreign = /[^\p{Script=Latin}\p{N}\p{M}\s]/u.test(words.join(" "));
   const rate = (c, i, n, weight) => {
     const hay = norm(`${c.title} ${c.artist}`);
     const tw = norm(c.title).split(" "), aw = norm(c.artist).split(" ");
@@ -464,6 +467,9 @@ function rankSuggestions(words, limit, a, d, au) {
       else if (near(w, tw) || near(w, aw)) score += 2; // forgive a one-letter typo ("leo" -> "Lelo")
       else if (hay.includes(w)) score += 1;
     }
+    // The original before its remixes and live takes, unless that's what was asked for.
+    if (versionOf(c.title) && !words.some((w) => VERSION.test(w))) score -= 2;
+    if (foreign && c.source !== "audius") score += 7 * (1 - i / n);
     return score + weight * (1 - i / n); // each catalog's own popularity order, Deezer's weighted higher
   };
   const add = (c, score) => {
@@ -511,6 +517,13 @@ function deezerRelated(id) {
 // Artists met on Deezer keep their Deezer id: one exact lookup, no chance of a namesake.
 const dzIds = new Map();
 const noteArtist = (a) => { if (a?.id && a.name) { learnWhole(a.name); dzIds.set(primaryArtist(a.name), a.id); noteFans(a.name, a.nb_fan); } };
+// Two acts can share a name. A song from Deezer knows exactly which one it's by, so a small band is never
+// swapped for a famous namesake, nor described with the namesake's genres and listeners.
+async function overshadowed(s) {
+  if (!s?.dzArtist) return false;
+  const { exact } = await deezerArtist(artistHead(s.artist));
+  return !!exact && exact.id !== s.dzArtist;
+}
 async function deezerTop(id, key, limit) {
   const top = await jsonp(`https://api.deezer.com/artist/${id}/top?limit=${limit}&output=jsonp`);
   return (top.data || []).filter((t) => t.preview && (t.artist?.id === id || primaryArtist(t.artist?.name) === key)).map(fromDeezer);
@@ -1608,7 +1621,7 @@ function describeSong(id, audioSource) {
       if (second.emb) { s.emb = average([s.emb, second.emb]); }
       await saveSong(s);
     }
-    const truth = s.source === "file" ? { tags: [], begin: null } : await Promise.race([mbArtist(artistHead(s.artist), true), sleep(4500).then(() => ({ tags: [], begin: null, failed: true }))]);
+    const truth = s.source === "file" || await overshadowed(s) ? { tags: [], begin: null } : await Promise.race([mbArtist(artistHead(s.artist), true), sleep(4500).then(() => ({ tags: [], begin: null, failed: true }))]);
     const vecs = await getTraitVecs();
     const stats = traitStats(vecs);
     let m = s.measure || null;
@@ -2516,23 +2529,10 @@ const fanText = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M fans` : n >= 1e3 ? `
 // and listens to the most promising artists first, one song each, so a good list builds from the first
 // few seconds and no time goes to artists nobody vouched for.
 const SCOUT = phoneMode ? { artists: 14, enough: 8, ms: 40000, ahead: 1 } : { artists: 34, enough: 15, ms: 24000, ahead: 6 };
-const STRANGER = 0.45; // average likeness below this means "not the same kind of music at all"
-function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists, onHeard = null, targets = null } = {}) {
+function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists, onHeard = null } = {}) {
   const found = new Map(), mine = myArtists(), recent = recentExclusions(), have = songsByArtist();
   const started = Date.now();
   let open = true, wake = [], heard = 0;
-  // Two acts can share a name, and then "related artists" describes the wrong one. If the first few of them
-  // sound nothing like the song, that source loses its say and the others lead.
-  const fits = {};
-  function hearFit(c, s) {
-    const target = targets?.(), f = fits[c.via] ||= { n: 0, sum: 0 };
-    if (!target || !s?.emb) return;
-    f.n++; f.sum += dot(target, s.emb);
-    if (f.n >= 4 && !f.doubted && f.sum / f.n < STRANGER) {
-      f.doubted = true;
-      for (const x of found.values()) if (x.via === c.via && x.vias.size === 1) x.votes *= 0.15;
-    }
-  }
   const poke = () => { wake.forEach((f) => f()); wake = []; };
   const ready = (c) => !c.started && !have.has(c.key);
   // Listening time goes to artists worth discovering, so the very famous wait behind equally good smaller ones.
@@ -2541,9 +2541,12 @@ function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists
   const full = () => heard >= limit || (heard >= SCOUT.enough && Date.now() - started > SCOUT.ms);
   async function hear(c) {
     if (lvl.max !== Infinity) { if (!(c.key in fans)) await lookupFans([c.name]); if (!fitsLevel(c.key, lvl)) return false; }
-    const list = c.track ? [fromDeezer(c.track)] : await findArtistSongs(c.name, 3);
+    const list = c.track ? [fromDeezer(c.track)] : await findArtistSongs(c.name, 5);
     const options = list.filter((r) => primaryArtist(r.artist) === c.key && !blocked(r) && !recent.tracks.has(recording(r)));
-    for (const r of options.slice(0, 2)) { const s = songs.get(r.id) || await listenTo(r, job, { discovered: true, foundVia: c.via }); if (s) { hearFit(c, s); return true; } }
+    // A guest spot by the artist they already like isn't much of a discovery: another song first.
+    const guest = (r) => [...seedKeys].some((k) => k.length > 2 && ` ${norm(r.title)} `.includes(` ${k} `));
+    options.sort((a, b) => guest(a) - guest(b));
+    for (const r of options.slice(0, 2)) if (songs.has(r.id) || await listenTo(r, job, { discovered: true, foundVia: c.via })) return true;
     return false;
   }
   async function lane() {
@@ -2560,7 +2563,7 @@ function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists
       }
       idle = 0;
       c.started = c.busy = true;
-      try { if (await hear(c)) { heard++; updateStat(); await onHeard?.(heard, c); } }
+      try { const ok = await hear(c); check(job); if (ok) { heard++; updateStat(); await onHeard?.(heard, c); } }
       catch (e) { if (isCancel(e)) throw e; }
       finally { c.busy = false; poke(); }
     }
@@ -2571,8 +2574,8 @@ function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists
     add(name, votes, via, track = null) {
       const key = primaryArtist(name);
       if (!key || seedKeys.has(key) || mine.has(key) || taste.banned.includes(key) || recent.artists.has(key) || key === "various artists") return;
-      const c = found.get(key) || { key, name: artistHead(name), votes: 0, via, vias: new Set(), track: null };
-      c.votes += fits[via]?.doubted ? votes * 0.15 : votes; c.vias.add(via); c.track ||= track;
+      const c = found.get(key) || { key, name: artistHead(name), votes: 0, via, track: null };
+      c.votes += votes; c.track ||= track;
       found.set(key, c); poke();
     },
     // How strongly the sources agree on each artist, 0 to 1. Feeds the ranking alongside the sound itself.
@@ -2590,15 +2593,15 @@ function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists
 }
 const DISCOVER_ARTISTS = 20;
 // Deezer's "related artists", closest first.
-async function discoverFrom(scout, seedArtists, lvl = ANY) {
+async function discoverFrom(scout, seedArtists, lvl = ANY, exactly = {}) {
   const { job } = scout;
   await Promise.all(seedArtists.slice(0, MAX_PICKS).map(async (artist) => {
     try {
-      const found = await deezerArtist(artist);
-      const hit = found.exact || found.first;
+      let id = exactly[artist];
+      if (!id) { const found = await deezerArtist(artist); id = (found.exact || found.first)?.id; }
       check(job);
-      if (!hit) return;
-      let pool = await deezerRelated(hit.id);
+      if (!id) return;
+      const pool = await deezerRelated(id);
       const suggest = (list, top) => list.filter((a) => a.nb_fan <= lvl.max).slice(0, DISCOVER_ARTISTS)
         .forEach((a, i) => scout.add(a.name, top - 0.6 * top * i / DISCOVER_ARTISTS, "related"));
       suggest(pool, 1);
@@ -3061,7 +3064,8 @@ async function findSongs(automatic) {
       renderResults(state, null, kept);
       if (!job.shown) { job.shown = true; job.firstAt = Date.now(); $("autoNotice").textContent = ""; if (inView("search") && !job.quiet) showFirst(); }
     };
-    const scout = makeScout(job, { lvl, seedKeys, targets: () => target || (seedSongs.length === 1 ? seedSongs[0].emb : null), onHeard: async (n) => {
+    const scout = makeScout(job, { lvl, seedKeys, onHeard: async (n) => {
+      if (job.cancelled) return;
       status(state?.groups.length ? `${state.groups.length} good match${state.groups.length === 1 ? "" : "es"} so far. Still listening (${n} new artists heard)…` : `Listening to artists like yours (${n} heard)…`);
       if (n === 8 && state?.groups.length) snowballing = snowball(scout, state.groups, lvl).catch(() => {});
       if (n < 3 || busy || (Date.now() - lastDraw < 1200)) return;
@@ -3084,9 +3088,9 @@ async function findSongs(automatic) {
         await discoverByDescription(scout, descProfile, descTags, descYear);
       })();
       sources.push(described,
-        discoverFrom(scout, [...new Set(seedSongs.map((s) => s.artist))], lvl),
+        discoverFrom(scout, [...new Set(seedSongs.map((s) => s.artist))], lvl, Object.fromEntries(seedSongs.filter((s) => s.dzArtist).map((s) => [s.artist, s.dzArtist]))),
         discoverByProducers(scout, seedSongs).then((x) => { prodLinks = x.links; prodCredits = x.credits; }),
-        discoverByListeners(scout, seedSongs.map((s) => s.artist)).then((x) => { lbLinks = x; }));
+        Promise.all(seedSongs.map(async (s) => await overshadowed(s) ? null : s.artist)).then((names) => discoverByListeners(scout, names)).then((x) => { lbLinks = x; }));
     } else if (mode === "file") {
       status("Finding artists who share this sound…");
       if (descProfile) sources.push(discoverByDescription(scout, descProfile));
