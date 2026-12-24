@@ -10,7 +10,7 @@ const report = [];
 const show = () => { $("out").textContent = report.map((r) => q.has("full") ? JSON.stringify(r) : [
   `## ${[].concat(r.song).join(" + ")} -> ${r.picked}`, `first ${r.first}s (${r.firstN}) | ten ${r.ten}s | ready ${r.ready}s | done ${r.done}s | silence ${r.longestSilence}s${r.timeout ? " | TIMEOUT" : ""}`,
   `heard ${r.ai["clap/audio"]?.n} x ${r.ai["clap/audio"]?.mid}ms | MB ${Math.round(Object.values(r.files).reduce((a, b) => a + b, 0))} | ` + Object.entries(r.hosts).map(([h, c]) => `${h.replace(/^(www|api|cdn[a-z]*-preview|audio-ssl|labs\.api|query)\./, "")} ${c.n}${c.bad ? `(${c.bad} failed)` : ""}`).join(", "),
-  r.errors.length ? "errors: " + r.errors.join("; ").slice(0, 200) : "", r.clips ? "clips " + JSON.stringify(r.clips) : "", `reads: ${r.reads || ""}`,
+  r.errors.length ? "errors: " + r.errors.join("; ").slice(0, 200) : "", r.clips ? "clips " + JSON.stringify(r.clips) : "", `reads: ${r.reads || ""}`, `likeness: ${r.sims || ""}`,
   "early: " + (r.firstPicks || []).join(", "), ...(r.picks || []).map((p, i) => `${i + 1}. ${p.a} - ${p.t} [${(p.i || "").replace(/New to you · /, "")}]${q.has("why") ? " " + p.w : ""}`)].filter(Boolean).join("\n")).join("\n\n"); };
 const DBS = ["crate", "crate-playlists", "crate-clap-q8-v1"];
 
@@ -133,6 +133,10 @@ async function addStats(w) {
   const raw = await (await fetch((q.get("app") || "../") + "phone-traits.json")).json();
   const vecs = raw.vecs.map((s) => new Float32Array(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer));
   const list = await new Promise((r) => { const o = indexedDB.open("crate"); o.onsuccess = () => { const g = o.result.transaction("songs").objectStore("songs").getAll(); g.onsuccess = () => { o.result.close(); r(g.result); }; }; });
+  // How close each source's artists sound to the song, on average.
+  const seed = list.find((s) => !s.discovered && s.twoClips), by = {};
+  if (seed) for (const s of list) if (s.discovered) { const b = by[s.foundVia] ||= [0, 0]; b[0]++; b[1] += dot(seed.emb, s.emb); }
+  run.sims = Object.entries(by).map(([k, [n, x]]) => `${k} ${n}x${(x / n).toFixed(2)}`).join(", ");
   stats.sum ||= vecs.map(() => 0); stats.sq ||= vecs.map(() => 0);
   for (const s of list) { if (stats.seen.has(s.id)) continue; stats.seen.add(s.id); stats.n++; vecs.forEach((v, i) => { const x = dot(v, s.emb); stats.sum[i] += x; stats.sq[i] += x * x; }); }
   $("stats").textContent = JSON.stringify({ n: stats.n, m: stats.sum.map((x) => +(x / stats.n).toFixed(4)), sd: stats.sum.map((x, i) => +Math.sqrt(stats.sq[i] / stats.n - (x / stats.n) ** 2).toFixed(4)) });

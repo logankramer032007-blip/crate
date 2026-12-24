@@ -398,7 +398,7 @@ const oldNorm = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\
 const oldArtistKey = (name) => oldNorm(String(name || "").split(/,|&| feat\.?| ft\.?| x | with /i)[0].trim());
 // A remix, live take or sped-up edit is a different recording from the original; "(feat. …)", "(Remastered)"
 // and "[Explicit]" are not.
-const VERSION = /\b(remix(?:es|ed)?|rmx|mix|edit|live|acoustic|unplugged|stripped|demo|instrumental|a ?cappella|karaoke|cover|tribute|sped up|speed up|slowed|reverb|nightcore|8d|orchestral|piano version|session|sessions|version|rework|reprise|interlude|skit)\b/i;
+const VERSION = /\b(remix(?:es|ed)?|rmx|mix|edit|live|acoustic|unplugged|stripped|demo|instrumental|a ?cappella|karaoke|cover|tribute|sped up|speed up|slowed|reverb|nightcore|8d|orchestral|piano version|session|sessions|performance|version|rework|reprise|interlude|skit)\b/i;
 const PLAIN = /\b(radio edit|single version|album version|original mix|original version|single edit|explicit|clean|mono|stereo|taylor s version)\b/i;
 const versionOf = (title) => (String(title).match(/\([^)]*\)|\[[^\]]*\]|\s[-–—]\s.*$/g) || []).map(norm).filter((b) => VERSION.test(b) && !PLAIN.test(b)).join(" ");
 const bareSong = (title) => norm(String(title).replace(/\(.*?\)|\[.*?\]/g, "").replace(/\s[-–—]\s.*$/, (m) => (versionOf(m) || /remaster|version|edit|mono|stereo/i.test(m) ? "" : m))) || norm(title);
@@ -517,10 +517,13 @@ async function deezerTop(id, key, limit) {
 }
 async function findArtistSongs(artist, count) {
   const want = norm(artist);
+  const holiday = (c) => /christmas|x-?mas|santa|jingle|grinch|sleigh|snowman|let it snow|ho ho ho|mistletoe|no[eë]l|navidad|holy night|winter wonderland|rudolph|holiday season/i.test(`${c.title} ${c.album || ""}`);
   const pickSongs = (list) => {
     const seen = new Set(), out = [];
-    // An artist's own originals come before remixes, live takes and sped-up edits.
-    for (const c of [...list.filter((c) => !versionOf(c.title)), ...list.filter((c) => versionOf(c.title))]) {
+    // An artist's own originals come before remixes, live takes, sped-up edits and the Christmas songs that
+    // fill everyone's charts each December.
+    const odd = (c) => !!versionOf(c.title) || holiday(c);
+    for (const c of [...list.filter((c) => !odd(c)), ...list.filter(odd)]) {
       const k = bareSong(c.title);
       if (seen.has(k)) continue; // skip the same song on a different release
       seen.add(k); out.push(c);
@@ -1118,6 +1121,9 @@ async function loadTraitVecs() {
   const vectors = vecs.map(fromB64);
   if (!vectors.every(v => v.length === 512 && v.every(Number.isFinite)))
     throw new Error("Could not read musical qualities. Reload Crate.");
+  // How a broad mix of real music scores on each quality, so a song is compared with music in general and
+  // not only with whatever happens to be in this library. Crate works without it, just less surely.
+  try { const base = await (await fetch("trait-baseline.json")).json(); if (base.m.length === vectors.length && base.sd.length === vectors.length) traitBaseline = base; } catch {}
   try { localStorage.removeItem("crate.traits"); } catch {} // the copy older versions made here
   return traitVecs = vectors;
 }
@@ -1135,13 +1141,17 @@ function describedVector(weights, tags, focus, vecs) {
 }
 // How strongly each song shows each trait, compared with every song Crate knows.
 // Recomputed automatically whenever the library changes.
-let traitStatsCache = null;
+let traitStatsCache = null, traitBaseline = null;
+const BASELINE_WEIGHT = 300; // counts as this many songs, so a big library slowly takes over
 function traitStats(vecs) {
   if (traitStatsCache && traitStatsCache.at === libVersion && traitStatsCache.vecs === vecs) return traitStatsCache.stats;
   const rows = Array.from(songs.values(), s => traitProjection(s.emb, vecs));
   const stats = vecs.map((_, i) => {
     const {m, sd} = spread(rows.map(row => row[i]));
-    return {mean:m, sd};
+    if (!traitBaseline || vecs !== traitVecs) return {mean:m, sd};
+    const n = rows.length, N = n + BASELINE_WEIGHT, bm = traitBaseline.m[i], bs = traitBaseline.sd[i];
+    const own = n > 1 ? sd * sd : 0, mean = (n * m + BASELINE_WEIGHT * bm) / N;
+    return {mean, sd: Math.sqrt((n * (own + m * m) + BASELINE_WEIGHT * (bs * bs + bm * bm)) / N - mean * mean) || 1};
   });
   traitStatsCache = { at: libVersion, vecs, stats };
   return stats;
@@ -1163,10 +1173,12 @@ function profileOf(emb, vecs, stats) {
   const raw = traitProjection(emb, vecs);
   const out = new Array(raw.length);
   for (const idx of CAT_IDX) {
-    const r = idx.map((i) => raw[i]);
+    // Some descriptions score high on everything ("indie rock"), so qualities compete on how far above their
+    // own average they are, not on the raw score.
+    const r = idx.map((i) => (raw[i] - stats[i].mean) / stats[i].sd);
     const m = r.reduce((a, b) => a + b, 0) / r.length;
     const sd = Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / r.length) || 1;
-    for (const i of idx) out[i] = 0.6 * ((raw[i] - stats[i].mean) / stats[i].sd) + 0.4 * ((raw[i] - m) / sd);
+    idx.forEach((i, k) => { out[i] = 0.6 * r[k] + 0.4 * ((r[k] - m) / sd); });
   }
   return out;
 }
@@ -2046,8 +2058,8 @@ function rankOf(g, desc, scale, tune = desc?.tune) {
   const context = (g.adj || 0) + scale * ((g.producer ? 0.15 : 0) + 0.25 * (g.listeners?.strength || 0) + 0.45 * (g.votes || 0));
   return g.score + Math.min(0.65 * scale, context)
     + tuneBonus(g, tune, scale)
-    // Nobody needs an app to find a stadium act: past 300,000 fans, bigger names need a closer match.
-    - (g.isNew && fans[g.key] > 3e5 ? scale * 0.3 * Math.min(1.5, Math.log10(fans[g.key] / 3e5)) : 0)
+    // Nobody needs an app to find a stadium act: past 100,000 fans, bigger names need a closer match.
+    - (g.isNew && fans[g.key] > 1e5 ? scale * 0.5 * Math.min(1.7, Math.log10(fans[g.key] / 1e5)) : 0)
     - (g.isNew ? scale * 0.35 * Math.max(0, Math.min(3, (shownBefore[g.key] || 0) - (!paused && taste.liked[g.key] ? 1 : 0))) : 0);
 }
 // Re-rank the bigger pool of candidates a search already found, without listening to anything new.
@@ -2504,19 +2516,34 @@ const fanText = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M fans` : n >= 1e3 ? `
 // and listens to the most promising artists first, one song each, so a good list builds from the first
 // few seconds and no time goes to artists nobody vouched for.
 const SCOUT = phoneMode ? { artists: 14, enough: 8, ms: 40000, ahead: 1 } : { artists: 34, enough: 15, ms: 24000, ahead: 6 };
-function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists, onHeard = null } = {}) {
+const STRANGER = 0.45; // average likeness below this means "not the same kind of music at all"
+function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists, onHeard = null, targets = null } = {}) {
   const found = new Map(), mine = myArtists(), recent = recentExclusions(), have = songsByArtist();
   const started = Date.now();
   let open = true, wake = [], heard = 0;
+  // Two acts can share a name, and then "related artists" describes the wrong one. If the first few of them
+  // sound nothing like the song, that source loses its say and the others lead.
+  const fits = {};
+  function hearFit(c, s) {
+    const target = targets?.(), f = fits[c.via] ||= { n: 0, sum: 0 };
+    if (!target || !s?.emb) return;
+    f.n++; f.sum += dot(target, s.emb);
+    if (f.n >= 4 && !f.doubted && f.sum / f.n < STRANGER) {
+      f.doubted = true;
+      for (const x of found.values()) if (x.via === c.via && x.vias.size === 1) x.votes *= 0.15;
+    }
+  }
   const poke = () => { wake.forEach((f) => f()); wake = []; };
   const ready = (c) => !c.started && !have.has(c.key);
-  const best = () => { let top = null; for (const c of found.values()) if (ready(c) && (!top || c.votes > top.votes)) top = c; return top; };
+  // Listening time goes to artists worth discovering, so the very famous wait behind equally good smaller ones.
+  const worth = (c) => c.votes - 0.4 * Math.min(1.7, Math.max(0, Math.log10((fans[c.key] || 1) / 1e5)));
+  const best = () => { let top = null; for (const c of found.values()) if (ready(c) && (!top || worth(c) > worth(top))) top = c; return top; };
   const full = () => heard >= limit || (heard >= SCOUT.enough && Date.now() - started > SCOUT.ms);
   async function hear(c) {
     if (lvl.max !== Infinity) { if (!(c.key in fans)) await lookupFans([c.name]); if (!fitsLevel(c.key, lvl)) return false; }
     const list = c.track ? [fromDeezer(c.track)] : await findArtistSongs(c.name, 3);
     const options = list.filter((r) => primaryArtist(r.artist) === c.key && !blocked(r) && !recent.tracks.has(recording(r)));
-    for (const r of options.slice(0, 2)) if (songs.has(r.id) || await listenTo(r, job, { discovered: true, foundVia: c.via })) return true;
+    for (const r of options.slice(0, 2)) { const s = songs.get(r.id) || await listenTo(r, job, { discovered: true, foundVia: c.via }); if (s) { hearFit(c, s); return true; } }
     return false;
   }
   async function lane() {
@@ -2544,8 +2571,8 @@ function makeScout(job, { lvl = ANY, seedKeys = new Set(), limit = SCOUT.artists
     add(name, votes, via, track = null) {
       const key = primaryArtist(name);
       if (!key || seedKeys.has(key) || mine.has(key) || taste.banned.includes(key) || recent.artists.has(key) || key === "various artists") return;
-      const c = found.get(key) || { key, name: artistHead(name), votes: 0, via, track: null };
-      c.votes += votes; c.track ||= track;
+      const c = found.get(key) || { key, name: artistHead(name), votes: 0, via, vias: new Set(), track: null };
+      c.votes += fits[via]?.doubted ? votes * 0.15 : votes; c.vias.add(via); c.track ||= track;
       found.set(key, c); poke();
     },
     // How strongly the sources agree on each artist, 0 to 1. Feeds the ranking alongside the sound itself.
@@ -2575,9 +2602,11 @@ async function discoverFrom(scout, seedArtists, lvl = ANY) {
       const suggest = (list, top) => list.filter((a) => a.nb_fan <= lvl.max).slice(0, DISCOVER_ARTISTS)
         .forEach((a, i) => scout.add(a.name, top - 0.6 * top * i / DISCOVER_ARTISTS, "related"));
       suggest(pool, 1);
-      if (lvl.max !== Infinity && pool.filter((a) => a.nb_fan <= lvl.max).length < 8) {
-        // Not enough small artists one step away: look at who's related to the smallest of them.
-        for (const a of [...pool].sort((x, y) => x.nb_fan - y.nb_fan).slice(0, 5)) { check(job); suggest(await deezerRelated(a.id), 0.6); }
+      const small = Math.min(lvl.max, 3e5);
+      if (pool.filter((a) => a.nb_fan <= small).length < 8) {
+        // A famous song's neighbors are all famous too: look one step further, through the smallest of them.
+        const via = [...pool].sort((x, y) => x.nb_fan - y.nb_fan).slice(0, 5);
+        for (const list of await Promise.all(via.map((a) => deezerRelated(a.id)))) suggest(list.filter((a) => a.nb_fan <= small), 0.8);
       }
       saveFans();
     } catch (e) { if (isCancel(e)) throw e; } // discovery is a bonus; never block the search on it
@@ -3032,7 +3061,7 @@ async function findSongs(automatic) {
       renderResults(state, null, kept);
       if (!job.shown) { job.shown = true; job.firstAt = Date.now(); $("autoNotice").textContent = ""; if (inView("search") && !job.quiet) showFirst(); }
     };
-    const scout = makeScout(job, { lvl, seedKeys, onHeard: async (n) => {
+    const scout = makeScout(job, { lvl, seedKeys, targets: () => target || (seedSongs.length === 1 ? seedSongs[0].emb : null), onHeard: async (n) => {
       status(state?.groups.length ? `${state.groups.length} good match${state.groups.length === 1 ? "" : "es"} so far. Still listening (${n} new artists heard)…` : `Listening to artists like yours (${n} heard)…`);
       if (n === 8 && state?.groups.length) snowballing = snowball(scout, state.groups, lvl).catch(() => {});
       if (n < 3 || busy || (Date.now() - lastDraw < 1200)) return;
