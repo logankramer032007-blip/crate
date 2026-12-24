@@ -161,6 +161,21 @@ with sync_playwright() as pw:
         data = json.loads(Path(d.value.path()).read_text()); return n == 5 and len(data["songs"]) >= 9
     attempt("Library: add artists, filter, export", lib)
 
+    def playlist():
+        q = fresh(); q.evaluate("sim.start({ai:5,net:5}); sim.empty()"); q.click("[data-view=playlist]"); q.click("[data-pltab=paste]")
+        q.fill("#plPaste", "\n".join(f"Tune {i}-0 - Artist {i}" for i in [*range(80, 110), 950, 951])); q.click("#plFind")
+        q.wait_for_function("document.querySelectorAll('#plList li').length >= 10 && !document.querySelector('#plMore').disabled")
+        a = q.locator("#plList .a").all_text_contents(); q.click("#plMore")
+        q.wait_for_function("t => document.querySelector('#plList .a')?.textContent !== t && !document.querySelector('#plMore').disabled", arg=a[0])
+        c = q.locator("#plList .a").all_text_contents()
+        own = {f"Artist {i}" for i in range(80, 110)}
+        return len(set(a)) == len(a) and not (set(a) & set(c)) and not any(x.split(" · ")[0] in own for x in a + c)
+    attempt("Playlist: paste 32 songs (2 missing), then 20 more", playlist)
+
+    def badlink():
+        q = fresh(); q.click("[data-view=playlist]"); q.fill("#plLink", "https://example.com/list"); q.click("#plFind"); q.wait_for_function("document.querySelector('#plStatus').classList.contains('err')"); return "isn't a playlist link" in q.inner_text("#plStatus")
+    attempt("Playlist: wrong link gives a clear message", badlink)
+
     def radar():
         q = fresh(); q.click("[data-view=radar]"); q.click("#radarBtn"); return "Like" in q.inner_text("#radarStatus")
     attempt("New releases: empty state", radar)

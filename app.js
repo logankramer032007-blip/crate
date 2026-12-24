@@ -3951,32 +3951,31 @@ async function loadPlaylist(job) {
   }
   const total = direct ? direct.length : items.length;
   const work = direct ? direct.map((t) => ({ track: t })) : items;
-  const ids = [], missed = [], resolvedKeys = [];
-  let n = 0;
-  // Look songs up a few at a time; listening happens one at a time on your device.
-  const lookups = work.map((it) => it.track ? Promise.resolve(fromDeezer(it.track)) : null);
-  const lookup = (i) => (lookups[i] ||= resolveTrack(work[i]));
-  for (let i = 0; i < work.length; i++) {
-    check(job);
-    for (let k = i; k < Math.min(work.length, i + 4); k++) lookup(k);
-    const c = await lookup(i);
-    check(job);
-    n++;
-    const label = work[i].track ? `${work[i].track.title} by ${work[i].track.artist?.name}` : work[i].sp ? `"${(await spotifyInfo(work[i].sp))?.title || "a Spotify song"}"` : work[i].title ? `${work[i].title} by ${work[i].artist || "?"}` : work[i].q;
-    if (c && work[i].sp) resolvedKeys.push(songKey(c));
-    if (!c) { missed.push(label); continue; }
-    plStatus(`Listening to your playlist: ${c.title} by ${c.artist} (${n} of ${work.length})…`);
-    try {
-      const existing = songs.get(c.id) || songByKey(c);
-      if (existing) {
-        if (existing.discovered) await saveSong({ ...existing, discovered: false });
-        if (!ids.includes(existing.id)) ids.push(existing.id);
-        continue;
-      }
-      if (await listenTo(c, job, { discovered: false, playlist: name })) ids.push(c.id);
-      else missed.push(label);
-    } catch (e) { if (isCancel(e)) throw e; missed.push(label); }
-  }
+  // Every song is heard, several in the works at once so the AI never waits on a download. In a long playlist
+  // one clip each is plenty: it's the whole list together that sets the sound.
+  const slots = new Array(work.length), resolvedKeys = [], brief = work.length > 25;
+  let n = 0, next = 0;
+  await Promise.all(Array.from({ length: phoneMode ? 1 : 5 }, async () => {
+    while (next < work.length) {
+      check(job);
+      const i = next++, it = work[i];
+      let c = null;
+      try { c = it.track ? fromDeezer(it.track) : await resolveTrack(it); } catch (e) { if (isCancel(e)) throw e; }
+      check(job);
+      const label = it.track ? `${it.track.title} by ${it.track.artist?.name}` : it.sp ? `"${(await spotifyInfo(it.sp))?.title || "a Spotify song"}"` : it.title ? `${it.title} by ${it.artist || "?"}` : it.q;
+      if (c && it.sp) resolvedKeys.push(songKey(c));
+      try {
+        const existing = c && (songs.get(c.id) || songByKey(c));
+        if (existing) {
+          if (existing.discovered) await saveSong({ ...existing, discovered: false });
+          slots[i] = { id: existing.id };
+        } else slots[i] = c && await listenTo(c, job, { discovered: false, playlist: name }, phoneMode ? null : prepareAudio(c, brief).catch(() => null)) ? { id: c.id } : { missed: label };
+      } catch (e) { if (isCancel(e)) throw e; slots[i] = { missed: label }; }
+      n++;
+      plStatus(`Listening to your playlist (${n} of ${work.length})${c ? `: ${c.title} by ${c.artist}` : ""}…`);
+    }
+  }));
+  const ids = [...new Set(slots.flatMap((x) => x.id ? [x.id] : []))], missed = slots.flatMap((x) => x.missed ? [x.missed] : []);
   updateStat();
   if (ids.length < 3) throw new Error(`Matched ${ids.length} of ${total} tracks. Add at least three distinct songs with available audio.${missed.length ? " Unavailable tracks include " + missed.slice(0, 4).join(", ") + "." : ""}`);
   const allKeys = direct ? direct.map((t) => songKey(fromDeezer(t))) : items.filter((it) => it.title).map((it) => songKey({ title: it.title, artist: it.artist || "" }));

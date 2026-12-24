@@ -18,6 +18,7 @@ window.sim = {
       bump('jsonp'); await sleep(net);
       if (deezer === 'down') throw new Error('down');
       if (deezer === 'hang') { await sleep(8000); throw new Error('timed out'); }
+      if (u.includes('search/track')) { const m = decodeURIComponent(u).match(/Tune (\d+)-(\d+)/); return {data: m && +m[1] < 900 ? [track(+m[1], +m[2])] : []}; }
       if (u.includes('/related')) return {data: related ? Array.from({length: related}, (_, i) => ({id: i + 10, name: name(i + 10), nb_fan: 1000 * (i + 1)})) : []};
       if (u.includes('search/artist')) { const q = decodeURIComponent(u.match(/q=([^&]*)/)[1]); const i = +(q.match(/\d+/) || [1])[0]; return {data: [{id: i, name: q, nb_fan: 5000}]}; }
       if (u.includes('/top')) { const i = +u.match(/artist\/(\d+)/)[1]; return {data: Array.from({length: 10}, (_, k) => track(i, k))}; }
