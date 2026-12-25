@@ -10,5 +10,4 @@ Christie Front Drive
 Sunny Day Real Estate
 Pinegrove
 The Promise Ring
-Misfire
-Hubble
+# Left out: Hubble isn't in the graph, and the only clear "Misfire" in MusicBrainz is a different band.

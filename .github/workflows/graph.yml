@@ -8,7 +8,7 @@ on:
     paths: [".github/workflows/graph.yml"]
 permissions:
   contents: read
-concurrency: knowledge-graph
+concurrency: { group: knowledge-graph, cancel-in-progress: true }
 env:
   AGENT: "CrateGraph/1.0 (https://github.com/logankramer032007-blip/crate)"
   MB: https://data.metabrainz.org/pub/musicbrainz/data/fullexport
@@ -48,7 +48,8 @@ jobs:
           import json, sys
           sys.path.insert(0, "graph")
           from build import primary, shard_of
-          for n in open("graph/seeds.txt").read().splitlines()[1:]:
+          for n in open("graph/seeds.txt").read().splitlines():
+              if n.startswith("#"): continue
               a = json.load(open(f"kg/{shard_of(primary(n))}.json")).get(primary(n))
               print(f"\n{n}:", a and a["s"]); [print("  ", *r) for r in (a["r"][:12] if a else [])]
           P

@@ -262,6 +262,8 @@ def pick_names(names, output):
     keep, unclear = {}, 0
     for key, c in same.items():
         c.sort(reverse=True)
+        if not c[0][0]:
+            continue  # no music of their own, like most band members: they still connect others
         if len(c) == 1 or c[0][0] >= 4 * max(1, c[1][0]):
             keep[c[0][1]] = key
         else:

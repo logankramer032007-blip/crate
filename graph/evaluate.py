@@ -29,8 +29,9 @@ TOP = 15
 GRAPH_CLEAR = 0.3     # these mirror app.js
 GRAPH_MAX, LISTENERS_MAX, RELATED_MAX, SONGS_EACH = 6, 10, 20, 2
 CAP, W_LISTENERS, W_GRAPH = 0.65, 0.4, 0.35
-QUERIES = ["alternative r&b", "late night r&b", "neo soul", "midwest emo", "emo revival", "shoegaze", "indie rock",
-           "bedroom pop", "hip hop", "house", "jazz", "metal", "folk", "synthpop"]
+# Two thirds are the styles the first graph grows from. The rest check it does no harm elsewhere.
+QUERIES = ["alternative r&b", "late night r&b", "r&b chill", "sad r&b", "neo soul", "emo", "midwest emo", "emo revival",
+           "shoegaze", "indie rock", "bedroom pop", "hip hop", "house", "jazz", "metal"]
 ALG = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30"
 AGENT = "CrateGraphTest/1.0 (https://github.com/logankramer032007-blip/crate)"
 

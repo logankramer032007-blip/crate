@@ -107,6 +107,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print(f"{good / total:.0%} of top links stay inside the right scene, with half of all releases on one giant label")
     assert "twin" not in data and "various artists" not in data
     assert "beyonce under" in data
+    assert "maker 9000" not in data  # producers with no music of their own connect artists but are never recommended
     act = data["act 0 0"]
     assert act["id"] == "gid-100" and act["b"] == 1990 and "R&B" in act["s"]
     first = {r[0]: r for r in act["r"]}
@@ -119,7 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (tmp / "seeds").write_text("# start\nAct 3 0\nNobody Real\n")
     run("build", "--out", tmp / "small", "--seeds", tmp / "seeds", "--max-artists", 20)
     small = {k for p in (tmp / "small").glob("[0-9]*.json") for k in json.loads(p.read_text())}
-    assert len(small) == 20 and sum(k.startswith(("act 3", "maker 903")) for k in small) >= 18, small
+    assert len(small) == 20 and sum(k.startswith("act 3") for k in small) >= 18, small
     run("build", "--out", tmp / "again")
     assert all((kg / p.name).read_bytes() == p.read_bytes() for p in (tmp / "again").glob("*.json"))
 
