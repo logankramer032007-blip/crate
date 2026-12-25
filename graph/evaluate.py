@@ -154,13 +154,20 @@ class Web:
         except ValueError:
             return {}
 
-    def deezer(self, path, **q):
+    def ask_deezer(self, path, **q):
         for _ in range(6):
             got = self.json(f"https://api.deezer.com/{path}?{urllib.parse.urlencode(q)}")
             if got.get("error", {}).get("code") != 4:
                 break
             time.sleep(6)  # asked too fast
-        return got.get("data", [])
+        return got
+
+    def deezer(self, path, **q):
+        return self.ask_deezer(path, **q).get("data", [])
+
+    def fresh(self, track):
+        """The track with a working preview link. Deezer's links expire within minutes."""
+        return {**track, "preview": self.ask_deezer(f"track/{track['id']}").get("preview")}
 
     def playlists(self, want, rng):
         out, per = [], want // len(QUERIES) + 1
@@ -212,7 +219,10 @@ class Ears:
 
     def __call__(self, track):
         if track["id"] not in self.heard:
-            self.heard[track["id"]] = self.listen(track)
+            v = self.listen(track) if track.get("preview") else None
+            if v is None:
+                return None  # not remembered, so a later try can succeed
+            self.heard[track["id"]] = v
         return self.heard[track["id"]]
 
     def listen(self, track):
@@ -237,9 +247,9 @@ class Ears:
 def run_case(case, kg, web, ears):
     name = case["seed"]["artist"]["name"]
     key, hidden = primary(name), set(case["hidden"])
-    target = ears(case["seed"])
+    target = ears(web.fresh(case["seed"]))
     if target is None:
-        return None
+        return "couldn't load the starting song"
     links = web.listeners(name)
     graph = related(kg, name)
     near = json.loads((kg / "index.json").read_text())["genres"]
@@ -252,8 +262,8 @@ def run_case(case, kg, web, ears):
         if vs:
             sims[k], called[k] = max(float(v @ target) for v in vs), n
     base = {k: s for k, s in sims.items() if k in before}
-    if len(base) < TOP:
-        return None
+    if not sims:
+        return "no artists found to compare"
     strength = {k: s for k, (_, s) in links.items()}
     mine = web.artist(name)[1]
     tags = {k: web.artist(n)[1] for k, n in called.items()}
@@ -262,7 +272,7 @@ def run_case(case, kg, web, ears):
     styled = {k: s for k, (_, x, s) in graph.items() if x >= GRAPH_CLEAR and s is not None}
     b = rank(sims, strength, {**{k: genre_match(mine, t, near) for k, t in tags.items()}, **styled}, {k: x for k, (_, x, _) in graph.items()})
     score = lambda order: {"hits": len(hidden & set(order[:TOP])), "found": len(hidden & set(order))}
-    return {"style": case["style"], "playlist": case["id"], "covered": bool(graph), "before": score(a), "after": score(b)}
+    return {"style": case["style"], "playlist": case["id"], "covered": bool(graph), "leads": len(base), "added": len(sims) - len(base), "before": score(a), "after": score(b)}
 
 
 if __name__ == "__main__":
@@ -277,19 +287,25 @@ if __name__ == "__main__":
     began = time.time()
     web = Web(Artists(a.work, a.tags))
     ears = Ears(web)
-    cases = []
+    cases, skipped = [], []
     for n, case in enumerate(web.playlists(a.playlists, random.Random(7)), 1):
         if time.time() - began > a.minutes * 60:
             print("Out of time, scoring what's done")
             break
         got = run_case(case, a.graph, web, ears)
-        if got:
-            cases.append(got)
-        print(n, case["style"], got and (got["before"]["hits"], got["after"]["hits"]), flush=True)
+        (skipped if isinstance(got, str) else cases).append(got)
+        print(n, case["style"], got if isinstance(got, str) else (got["before"]["hits"], got["after"]["hits"], f"+{got['added']} from graph"), flush=True)
     if not cases:
         raise SystemExit("No playlist could be tested. Deezer may be unreachable.")
+    print(f"{len(skipped)} playlists skipped:", {why: skipped.count(why) for why in set(skipped)})
+    if len(skipped) > len(cases) / 4:
+        raise SystemExit("Too many playlists were skipped to trust a score.")
     result = {"all": compare(cases)}
-    if any(c["covered"] for c in cases):
-        result["starting artist in graph"] = compare([c for c in cases if c["covered"]])
+    for title, group in (("starting artist in graph", [c for c in cases if c["covered"]]),
+                         # The live site also searches playlists here, so this group flatters the graph.
+                         ("in graph, few leads without it", [c for c in cases if c["covered"] and c["leads"] < TOP]),
+                         ("in graph, plenty of leads", [c for c in cases if c["covered"] and c["leads"] >= TOP])):
+        if group:
+            result[title] = compare(group)
     a.out.write_text(json.dumps({**result, "cases": cases}, indent=1))
     print(json.dumps(result, indent=1))

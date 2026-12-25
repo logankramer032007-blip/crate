@@ -1,5 +1,6 @@
 # Builds the knowledge graph from the MusicBrainz download, then runs the hidden-song test.
 # Discogs refuses automated downloads from GitHub, so styles are left out until there's an approved way to get them.
+# Test version 2: fresh preview links for every starting song.
 # Runs only when this file changes on the knowledge-graph branch, and saves results only to that branch.
 name: Knowledge graph
 on:

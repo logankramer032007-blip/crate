@@ -144,10 +144,13 @@ with tempfile.TemporaryDirectory() as tmp:
     class FakeWeb:
         def listeners(self, name): return {}
         def artist(self, name): return None, {}
+        def fresh(self, track): return {**track, "preview": "new"}
         def songs(self, name): return [{"id": name, "artist": {"name": name}}]
         def deezer(self, path, **q): return [{"name": f"Act {s} {k}"} for s in range(1, 8) for k in range(3)][:20]
 
     def ears(t):
+        if t["id"] == 0 and t.get("preview") != "new":
+            return None  # an expired link
         v = build.np.array(sound[t["artist"]["name"]], float)
         return v / build.np.linalg.norm(v)
 
