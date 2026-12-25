@@ -1,0 +1,25 @@
+{
+  "versions": {
+    "Today's Crate": {"ref": "origin/main"},
+    "Sound only": {"ref": "origin/main", "tweak": "sound-only"},
+    "Without genre": {"ref": "origin/main", "tweak": "no-genre"},
+    "Without shared listeners": {"ref": "origin/main", "tweak": "no-listeners"},
+    "Without shared producers": {"ref": "origin/main", "tweak": "no-producers"},
+    "Without written description": {"ref": "origin/main", "tweak": "no-description"}
+  },
+  "final": ["Today's Crate"],
+  "taste": ["Today's Crate", "Sound only"],
+  "favorites": [
+    {"title": "harmony and grace", "artist": "anjeli"},
+    {"title": "retrace", "artist": "ee"},
+    {"title": "don't you feel strange", "artist": "Misfire"},
+    {"title": "Never Meant", "artist": "American Football"},
+    {"title": "Anna", "artist": "Christie Front Drive"},
+    {"title": "Seven", "artist": "Sunny Day Real Estate"},
+    {"title": "need 2", "artist": "Pinegrove"},
+    {"title": "Year 8", "artist": "Hubble"},
+    {"title": "Living Around", "artist": "The Promise Ring"}
+  ],
+  "favorite_artists": ["Snoh Aalegra", "Clara La San", "Rosie Lowe", "Mariah the Scientist", "Dylan Allura", "anjeli"],
+  "songs_per_artist": 2
+}

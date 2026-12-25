@@ -18,7 +18,7 @@ jobs:
           python-version: "3.12"
       - name: Install Playwright and Chromium
         run: |
-          pip install playwright
+          pip install playwright numpy
           python -m playwright install --with-deps chromium
       - name: Check the JavaScript parses
         run: |
@@ -34,3 +34,7 @@ jobs:
             echo "::error title=Browser tests failed::$msg"
             exit 1
           }
+      - name: Check the scorecard
+        run: |
+          python tests/scorecard_test.py
+          python tests/taste_browser.py

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Crate taste test</title>
+<style>
+:root{--bg:#101014;--ink:#faf9fe;--panel:#1a1a21;--line:#35353f;--mute:#b3b2c1;--acc:#bba2ff;accent-color:var(--acc)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Arial,Helvetica,sans-serif}
+main{max-width:940px;margin:auto;padding:28px 20px 60px}
+h1{font-size:30px;letter-spacing:-.045em;margin:0 0 6px}
+h2{font-size:22px;letter-spacing:-.03em;margin:0}
+p{margin:0 0 14px;max-width:62ch}
+.mute{color:var(--mute)}
+button{font:600 15px Arial,sans-serif;color:var(--ink);background:#24242d;border:1px solid #41414c;border-radius:12px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{background:#363443}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.main{background:var(--acc);color:#181022;border-color:var(--acc)}
+.seed{display:flex;align-items:center;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin:18px 0}
+.lists{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.list{border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column}
+.list h2{margin-bottom:6px}
+.row{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #ffffff14}
+.row b,.row span,.seed b,.seed span{display:block;overflow-wrap:anywhere}
+.row span,.seed span{color:var(--mute);font-size:14px}
+.play{width:44px;padding:0;border-radius:50%;flex:none}
+.play[aria-pressed=true]{background:var(--acc);color:#181022}
+.know{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center;min-height:44px;cursor:pointer}
+.know input{width:18px;height:18px}
+.list .main{margin-top:auto}
+.under{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
+textarea{width:100%;min-height:90px;background:#111116;color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px;font:13px/1.4 monospace}
+@media (max-width:640px){.lists{grid-template-columns:1fr}.list .main{margin-top:12px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Which list fits better?</h1>
+  <p id="intro" class="mute">Two versions of Crate each searched from a song you love. You only see the picks they disagree on, and the sides are shuffled. Play a few from each, then choose.</p>
+  <div id="stage" aria-live="polite"></div>
+</main>
+<script>
+"use strict";
+const stage = document.getElementById("stage"), audio = new Audio();
+let data, saved = {}, playing = null, calls = 0;
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const keep = () => { try { localStorage.setItem(data.id, JSON.stringify(saved)); } catch {} };
+
+// Deezer's preview links expire within minutes, so ask for a new one at each play.
+function preview(id) {
+  return new Promise((resolve, reject) => {
+    const name = "__taste" + calls++, s = el("script", { src: `https://api.deezer.com/track/${id}?output=jsonp&callback=${name}` });
+    const done = f => v => { clearTimeout(timer); delete window[name]; s.remove(); f(v); };
+    const timer = setTimeout(done(reject), 10000);
+    window[name] = done(t => t.preview ? resolve(t.preview) : reject());
+    s.onerror = done(reject);
+    document.head.append(s);
+  });
+}
+function stop() {
+  audio.pause();
+  if (playing) { playing.setAttribute("aria-pressed", "false"); playing.textContent = "▶"; }
+  playing = null;
+}
+audio.onended = stop;
+function player(song) {
+  const b = el("button", { className: "play", textContent: "▶", ariaLabel: `Play ${song.title} by ${song.artist}` });
+  b.setAttribute("aria-pressed", "false");
+  b.onclick = async () => {
+    const again = playing === b;
+    stop();
+    if (again) return;
+    playing = b; b.setAttribute("aria-pressed", "true"); b.textContent = "❚❚";
+    try {
+      const url = await preview(song.id);
+      if (playing !== b) return;
+      audio.src = url;
+      await audio.play();
+    } catch (e) {
+      if (playing !== b) return;
+      stop();
+      if (e?.name !== "NotAllowedError") { b.disabled = true; b.title = "Preview not available"; }
+    }
+  };
+  return b;
+}
+const words = song => el("div", {}, el("b", { textContent: song.title }), el("span", { textContent: song.artist }));
+
+function ask() {
+  stop();
+  const n = data.tests.findIndex((_, i) => !saved[i]);
+  if (n < 0) return finish();
+  const test = data.tests[n], known = new Set();
+  const choose = v => { saved[n] = { v, known: [...known] }; keep(); ask(); scrollTo(0, 0); };
+  const side = (list, i) => el("section", { className: "list" }, el("h2", { textContent: "List " + "AB"[i] }),
+    ...list.map(song => {
+      const box = el("input", { type: "checkbox" });
+      box.onchange = () => box.checked ? known.add(song.id) : known.delete(song.id);
+      return el("div", { className: "row" }, player(song), words(song), el("label", { className: "know" }, box, "Know it"));
+    }), el("button", { className: "main", textContent: `List ${"AB"[i]} is better`, onclick: () => choose(i) }));
+  const under = el("div", { className: "under" }, el("button", { textContent: "Can't tell", onclick: () => choose(2) }));
+  if (n) under.append(el("button", { textContent: "Go back one", onclick: () => { delete saved[n - 1]; keep(); ask(); } }));
+  if (n >= 5) under.append(el("button", { textContent: "Stop and see results", onclick: finish }));
+  stage.replaceChildren(
+    el("p", { className: "mute", textContent: `${n + 1} of ${data.tests.length}` }),
+    el("div", { className: "seed" }, player(test.song), el("div", {}, el("span", { textContent: "Starting from" }), words(test.song))),
+    el("div", { className: "lists" }, ...test.lists.map(side)), under);
+}
+// The chance of a split at least this lopsided if you were only guessing.
+function luck(a, b) {
+  const n = a + b;
+  let c = 1, tail = 0;
+  for (let k = 0; k <= n; k++) { if (k >= Math.max(a, b)) tail += c; c = c * (n - k) / (k + 1); }
+  return n ? Math.min(1, 2 * tail / 2 ** n) : 1;
+}
+function finish() {
+  stop();
+  const wins = [0, 0], known = [0, 0], shown = [0, 0];
+  let ties = 0;
+  data.tests.forEach((t, i) => {
+    const s = saved[i];
+    if (!s) return;
+    if (s.v === 2) ties++; else wins[s.v ^ t.k]++;
+    t.lists.forEach((l, side) => { shown[side ^ t.k] += l.length; known[side ^ t.k] += l.filter(x => s.known.includes(x.id)).length; });
+  });
+  const [a, b] = data.versions, p = luck(...wins);
+  const lead = wins[0] === wins[1] ? "You split evenly." : `You preferred "${wins[0] > wins[1] ? a : b}".`;
+  const sure = p < 0.05 ? "That's lopsided enough that it's unlikely to be luck." : "But a split like this could easily be luck, so treat it as a hint.";
+  const row = i => el("p", { textContent: `${data.versions[i]}: chosen ${wins[i]} times. You already knew ${known[i]} of its ${shown[i]} songs.` });
+  const code = el("textarea", { readOnly: true, value: JSON.stringify({ versions: data.versions, wins, ties, known, shown, votes: data.tests.map((t, i) => saved[i] ? saved[i].v === 2 ? "-" : saved[i].v ^ t.k : "?").join("") }) });
+  code.setAttribute("aria-label", "Your results");
+  const copy = el("button", { className: "main", textContent: "Copy results" });
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(code.value); copy.textContent = "Copied"; } catch { code.select(); } };
+  document.getElementById("intro").textContent = "Thanks. Paste the results into your chat with Claude so they count toward the scorecard.";
+  stage.replaceChildren(el("h2", { textContent: lead }), el("p", { className: "mute", textContent: ties + wins[0] + wins[1] ? sure : "" }), row(0), row(1),
+    el("p", { textContent: `Couldn't tell: ${ties}.` }), code,
+    el("div", { className: "under" }, copy, el("button", { textContent: "Start over", onclick: () => { saved = {}; keep(); location.reload(); } })));
+}
+fetch("taste-lists.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : Promise.reject()).then(d => {
+  data = d;
+  data.id = "taste." + d.tests.map(t => t.song.id + t.k).join("-");
+  try { saved = JSON.parse(localStorage.getItem(data.id)) || {}; } catch {}
+  ask();
+}).catch(() => { stage.textContent = "The song lists aren't ready yet."; });
+</script>
+</body>
+</html>
