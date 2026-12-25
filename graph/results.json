@@ -1,45 +1,83 @@
 {
  "all": {
   "before": {
-   "hits": 2.533333333333333,
-   "found": 4.2
+   "hits": 2.0084745762711864,
+   "found": 3.2796610169491527
   },
   "after": {
-   "hits": 2.2666666666666666,
-   "found": 4.266666666666667
+   "hits": 1.9152542372881356,
+   "found": 3.3389830508474576
   },
-  "playlists": 15,
-  "covered": 1.0,
-  "gain": -0.26666666666666666,
+  "playlists": 118,
+  "covered": 0.6610169491525424,
+  "gain": -0.09322033898305085,
   "range": [
-   -0.6666666666666666,
-   0.06666666666666667
+   -0.17796610169491525,
+   -0.00847457627118644
   ],
-  "verdict": "no clear difference"
+  "verdict": "worse"
  },
  "starting artist in graph": {
   "before": {
-   "hits": 2.533333333333333,
-   "found": 4.2
+   "hits": 2.076923076923077,
+   "found": 3.5128205128205128
   },
   "after": {
-   "hits": 2.2666666666666666,
-   "found": 4.266666666666667
+   "hits": 1.935897435897436,
+   "found": 3.6025641025641026
   },
-  "playlists": 15,
+  "playlists": 78,
   "covered": 1.0,
-  "gain": -0.26666666666666666,
+  "gain": -0.14102564102564102,
   "range": [
-   -0.6666666666666666,
-   0.06666666666666667
+   -0.2692307692307692,
+   -0.01282051282051282
+  ],
+  "verdict": "worse"
+ },
+ "in graph, few leads without it": {
+  "before": {
+   "hits": 2.0,
+   "found": 2.0
+  },
+  "after": {
+   "hits": 2.0,
+   "found": 2.0
+  },
+  "playlists": 1,
+  "covered": 1.0,
+  "gain": 0.0,
+  "range": [
+   0.0,
+   0.0
   ],
   "verdict": "no clear difference"
+ },
+ "in graph, plenty of leads": {
+  "before": {
+   "hits": 2.0779220779220777,
+   "found": 3.5324675324675323
+  },
+  "after": {
+   "hits": 1.9350649350649352,
+   "found": 3.6233766233766236
+  },
+  "playlists": 77,
+  "covered": 1.0,
+  "gain": -0.14285714285714285,
+  "range": [
+   -0.2727272727272727,
+   -0.025974025974025976
+  ],
+  "verdict": "worse"
  },
  "cases": [
   {
    "style": "alternative r&b",
    "playlist": 9340324442,
    "covered": true,
+   "leads": 30,
+   "added": 6,
    "before": {
     "hits": 2,
     "found": 2
@@ -53,6 +91,8 @@
    "style": "metal",
    "playlist": 7803254082,
    "covered": true,
+   "leads": 29,
+   "added": 5,
    "before": {
     "hits": 3,
     "found": 6
@@ -66,6 +106,8 @@
    "style": "emo",
    "playlist": 15452151881,
    "covered": true,
+   "leads": 20,
+   "added": 6,
    "before": {
     "hits": 1,
     "found": 2
@@ -79,6 +121,8 @@
    "style": "sad r&b",
    "playlist": 16113547463,
    "covered": true,
+   "leads": 30,
+   "added": 6,
    "before": {
     "hits": 2,
     "found": 2
@@ -92,6 +136,8 @@
    "style": "shoegaze",
    "playlist": 955338625,
    "covered": true,
+   "leads": 30,
+   "added": 4,
    "before": {
     "hits": 4,
     "found": 9
@@ -105,6 +151,8 @@
    "style": "alternative r&b",
    "playlist": 15974245023,
    "covered": true,
+   "leads": 30,
+   "added": 5,
    "before": {
     "hits": 5,
     "found": 6
@@ -118,6 +166,8 @@
    "style": "house",
    "playlist": 16119647983,
    "covered": true,
+   "leads": 20,
+   "added": 5,
    "before": {
     "hits": 1,
     "found": 1
@@ -131,6 +181,8 @@
    "style": "shoegaze",
    "playlist": 15318717203,
    "covered": true,
+   "leads": 30,
+   "added": 6,
    "before": {
     "hits": 0,
     "found": 0
@@ -144,6 +196,8 @@
    "style": "r&b chill",
    "playlist": 16036179983,
    "covered": true,
+   "leads": 30,
+   "added": 6,
    "before": {
     "hits": 4,
     "found": 9
@@ -157,6 +211,8 @@
    "style": "hip hop",
    "playlist": 15582978623,
    "covered": true,
+   "leads": 30,
+   "added": 6,
    "before": {
     "hits": 3,
     "found": 6
@@ -167,9 +223,791 @@
    }
   },
   {
+   "style": "sad r&b",
+   "playlist": 11551764304,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 2,
+    "found": 4
+   },
+   "after": {
+    "hits": 2,
+    "found": 4
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 16090807923,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 5,
+    "found": 6
+   },
+   "after": {
+    "hits": 5,
+    "found": 6
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 14764773603,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 4,
+    "found": 8
+   },
+   "after": {
+    "hits": 4,
+    "found": 8
+   }
+  },
+  {
+   "style": "late night r&b",
+   "playlist": 13902492301,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 14204457081,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 2,
+    "found": 4
+   },
+   "after": {
+    "hits": 2,
+    "found": 4
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 10591341862,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 1,
+    "found": 2
+   },
+   "after": {
+    "hits": 1,
+    "found": 2
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 13598449561,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 2,
+    "found": 6
+   },
+   "after": {
+    "hits": 2,
+    "found": 6
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 16143547443,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 2,
+    "found": 3
+   },
+   "after": {
+    "hits": 2,
+    "found": 3
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 1187081953,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 16041138043,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 3,
+    "found": 4
+   },
+   "after": {
+    "hits": 3,
+    "found": 4
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 1226555581,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 15813995801,
+   "covered": false,
+   "leads": 21,
+   "added": 0,
+   "before": {
+    "hits": 9,
+    "found": 10
+   },
+   "after": {
+    "hits": 9,
+    "found": 10
+   }
+  },
+  {
+   "style": "hip hop",
+   "playlist": 16073603603,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 3,
+    "found": 4
+   },
+   "after": {
+    "hits": 3,
+    "found": 4
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 14973362643,
+   "covered": true,
+   "leads": 20,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "late night r&b",
+   "playlist": 16113692883,
+   "covered": true,
+   "leads": 29,
+   "added": 6,
+   "before": {
+    "hits": 5,
+    "found": 7
+   },
+   "after": {
+    "hits": 4,
+    "found": 8
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 14778886883,
+   "covered": true,
+   "leads": 25,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "indie rock",
+   "playlist": 15078418163,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  },
+  {
+   "style": "sad r&b",
+   "playlist": 13941407881,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 16133667383,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 2,
+    "found": 5
+   },
+   "after": {
+    "hits": 2,
+    "found": 5
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 14560242623,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 16150706483,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 3,
+    "found": 4
+   },
+   "after": {
+    "hits": 3,
+    "found": 4
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 16133673023,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 2,
+    "found": 5
+   },
+   "after": {
+    "hits": 2,
+    "found": 5
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 5237028046,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "sad r&b",
+   "playlist": 11676204184,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 7,
+    "found": 10
+   },
+   "after": {
+    "hits": 6,
+    "found": 11
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 12664408683,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 5,
+    "found": 6
+   },
+   "after": {
+    "hits": 5,
+    "found": 6
+   }
+  },
+  {
+   "style": "bedroom pop",
+   "playlist": 9149656722,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 8332453462,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 15997384143,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "jazz",
+   "playlist": 16154548003,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 13741273601,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 2,
+    "found": 3
+   },
+   "after": {
+    "hits": 2,
+    "found": 3
+   }
+  },
+  {
+   "style": "jazz",
+   "playlist": 15737831401,
+   "covered": false,
+   "leads": 28,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "hip hop",
+   "playlist": 11572983244,
+   "covered": true,
+   "leads": 30,
+   "added": 4,
+   "before": {
+    "hits": 2,
+    "found": 2
+   },
+   "after": {
+    "hits": 2,
+    "found": 2
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 15820891921,
+   "covered": false,
+   "leads": 17,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "r&b chill",
+   "playlist": 13440399603,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 4,
+    "found": 6
+   },
+   "after": {
+    "hits": 4,
+    "found": 6
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 16127894003,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 15486540881,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 4,
+    "found": 4
+   },
+   "after": {
+    "hits": 4,
+    "found": 4
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 15987766743,
+   "covered": true,
+   "leads": 29,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 4
+   },
+   "after": {
+    "hits": 1,
+    "found": 4
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 15680212003,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 2,
+    "found": 4
+   },
+   "after": {
+    "hits": 2,
+    "found": 4
+   }
+  },
+  {
+   "style": "jazz",
+   "playlist": 8290835582,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 15586252203,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 9,
+    "found": 10
+   },
+   "after": {
+    "hits": 9,
+    "found": 10
+   }
+  },
+  {
+   "style": "jazz",
+   "playlist": 7464864084,
+   "covered": false,
+   "leads": 24,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "sad r&b",
+   "playlist": 4994037624,
+   "covered": true,
+   "leads": 10,
+   "added": 4,
+   "before": {
+    "hits": 2,
+    "found": 2
+   },
+   "after": {
+    "hits": 2,
+    "found": 2
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 14992692263,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "hip hop",
+   "playlist": 14483480763,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "bedroom pop",
+   "playlist": 16074664563,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 5,
+    "found": 6
+   },
+   "after": {
+    "hits": 4,
+    "found": 7
+   }
+  },
+  {
+   "style": "sad r&b",
+   "playlist": 14030062301,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 2
+   },
+   "after": {
+    "hits": 0,
+    "found": 2
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 11615328364,
+   "covered": false,
+   "leads": 22,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 15500405981,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 8068249522,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 4,
+    "found": 5
+   },
+   "after": {
+    "hits": 4,
+    "found": 5
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 8573944922,
+   "covered": true,
+   "leads": 29,
+   "added": 6,
+   "before": {
+    "hits": 6,
+    "found": 10
+   },
+   "after": {
+    "hits": 6,
+    "found": 10
+   }
+  },
+  {
+   "style": "hip hop",
+   "playlist": 12554554383,
+   "covered": true,
+   "leads": 29,
+   "added": 5,
+   "before": {
+    "hits": 6,
+    "found": 7
+   },
+   "after": {
+    "hits": 5,
+    "found": 7
+   }
+  },
+  {
+   "style": "bedroom pop",
+   "playlist": 15286667923,
+   "covered": true,
+   "leads": 20,
+   "added": 4,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
    "style": "emo",
    "playlist": 15323614683,
    "covered": true,
+   "leads": 29,
+   "added": 4,
    "before": {
     "hits": 5,
     "found": 7
@@ -180,9 +1018,71 @@
    }
   },
   {
+   "style": "shoegaze",
+   "playlist": 14953549663,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 5,
+    "found": 7
+   },
+   "after": {
+    "hits": 5,
+    "found": 7
+   }
+  },
+  {
+   "style": "late night r&b",
+   "playlist": 15703065381,
+   "covered": true,
+   "leads": 22,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 16048926803,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 1,
+    "found": 5
+   },
+   "after": {
+    "hits": 1,
+    "found": 5
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 16022418383,
+   "covered": false,
+   "leads": 19,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
    "style": "late night r&b",
    "playlist": 15100378143,
    "covered": true,
+   "leads": 30,
+   "added": 4,
    "before": {
     "hits": 2,
     "found": 6
@@ -193,11 +1093,223 @@
    }
   },
   {
+   "style": "hip hop",
+   "playlist": 15667132923,
+   "covered": true,
+   "leads": 28,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "jazz",
+   "playlist": 16152202303,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "hip hop",
+   "playlist": 13321323783,
+   "covered": false,
+   "leads": 27,
+   "added": 0,
+   "before": {
+    "hits": 4,
+    "found": 5
+   },
+   "after": {
+    "hits": 4,
+    "found": 5
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 12360858223,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 4,
+    "found": 6
+   },
+   "after": {
+    "hits": 4,
+    "found": 6
+   }
+  },
+  {
+   "style": "bedroom pop",
+   "playlist": 15991340283,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 2,
+    "found": 4
+   },
+   "after": {
+    "hits": 2,
+    "found": 4
+   }
+  },
+  {
+   "style": "bedroom pop",
+   "playlist": 14135656161,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 9449774502,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
    "style": "late night r&b",
    "playlist": 13202752763,
    "covered": true,
+   "leads": 30,
+   "added": 6,
    "before": {
     "hits": 3,
+    "found": 3
+   },
+   "after": {
+    "hits": 3,
+    "found": 4
+   }
+  },
+  {
+   "style": "r&b chill",
+   "playlist": 11948096201,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 5,
+    "found": 6
+   },
+   "after": {
+    "hits": 5,
+    "found": 6
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 16144575643,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 1,
+    "found": 2
+   },
+   "after": {
+    "hits": 1,
+    "found": 2
+   }
+  },
+  {
+   "style": "r&b chill",
+   "playlist": 14998299883,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 1,
+    "found": 2
+   },
+   "after": {
+    "hits": 1,
+    "found": 2
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 15843409681,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 1,
+    "found": 4
+   },
+   "after": {
+    "hits": 1,
+    "found": 4
+   }
+  },
+  {
+   "style": "r&b chill",
+   "playlist": 15137077483,
+   "covered": true,
+   "leads": 29,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 15921011343,
+   "covered": true,
+   "leads": 28,
+   "added": 5,
+   "before": {
+    "hits": 1,
+    "found": 2
+   },
+   "after": {
+    "hits": 0,
+    "found": 2
+   }
+  },
+  {
+   "style": "indie rock",
+   "playlist": 12621073123,
+   "covered": true,
+   "leads": 30,
+   "added": 4,
+   "before": {
+    "hits": 1,
     "found": 3
    },
    "after": {
@@ -206,9 +1318,41 @@
    }
   },
   {
+   "style": "indie rock",
+   "playlist": 14078279721,
+   "covered": true,
+   "leads": 29,
+   "added": 4,
+   "before": {
+    "hits": 0,
+    "found": 4
+   },
+   "after": {
+    "hits": 0,
+    "found": 4
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 15527495881,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 1,
+    "found": 6
+   },
+   "after": {
+    "hits": 1,
+    "found": 6
+   }
+  },
+  {
    "style": "late night r&b",
    "playlist": 16034160843,
    "covered": true,
+   "leads": 30,
+   "added": 6,
    "before": {
     "hits": 2,
     "found": 3
@@ -219,9 +1363,476 @@
    }
   },
   {
+   "style": "bedroom pop",
+   "playlist": 16136080503,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 15540966603,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 9302795942,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 2,
+    "found": 4
+   },
+   "after": {
+    "hits": 0,
+    "found": 4
+   }
+  },
+  {
    "style": "emo",
    "playlist": 15657006943,
    "covered": true,
+   "leads": 30,
+   "added": 3,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 16131968063,
+   "covered": true,
+   "leads": 29,
+   "added": 6,
+   "before": {
+    "hits": 2,
+    "found": 4
+   },
+   "after": {
+    "hits": 2,
+    "found": 4
+   }
+  },
+  {
+   "style": "indie rock",
+   "playlist": 16064178843,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 15762075281,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 6,
+    "found": 7
+   },
+   "after": {
+    "hits": 4,
+    "found": 7
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 9372142102,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "bedroom pop",
+   "playlist": 16100304343,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 2,
+    "found": 5
+   },
+   "after": {
+    "hits": 2,
+    "found": 5
+   }
+  },
+  {
+   "style": "indie rock",
+   "playlist": 13408603983,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 5,
+    "found": 9
+   },
+   "after": {
+    "hits": 4,
+    "found": 9
+   }
+  },
+  {
+   "style": "indie rock",
+   "playlist": 15578103923,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 2,
+    "found": 4
+   },
+   "after": {
+    "hits": 2,
+    "found": 4
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 14953568543,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 15641203703,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 5,
+    "found": 7
+   },
+   "after": {
+    "hits": 5,
+    "found": 7
+   }
+  },
+  {
+   "style": "indie rock",
+   "playlist": 15244745203,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "late night r&b",
+   "playlist": 11611246904,
+   "covered": true,
+   "leads": 29,
+   "added": 6,
+   "before": {
+    "hits": 7,
+    "found": 9
+   },
+   "after": {
+    "hits": 8,
+    "found": 10
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 4494950968,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 15821035301,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 7018494664,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 5,
+    "found": 10
+   },
+   "after": {
+    "hits": 5,
+    "found": 10
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 16150697543,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 4,
+    "found": 4
+   },
+   "after": {
+    "hits": 4,
+    "found": 4
+   }
+  },
+  {
+   "style": "emo revival",
+   "playlist": 14764762663,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 4,
+    "found": 6
+   },
+   "after": {
+    "hits": 3,
+    "found": 6
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 15985647223,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 1,
+    "found": 2
+   },
+   "after": {
+    "hits": 1,
+    "found": 2
+   }
+  },
+  {
+   "style": "r&b chill",
+   "playlist": 13531541043,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 16131192203,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "neo soul",
+   "playlist": 15901864123,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "sad r&b",
+   "playlist": 12660740103,
+   "covered": false,
+   "leads": 20,
+   "added": 0,
+   "before": {
+    "hits": 7,
+    "found": 10
+   },
+   "after": {
+    "hits": 7,
+    "found": 10
+   }
+  },
+  {
+   "style": "r&b chill",
+   "playlist": 16050718543,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 15261677603,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 1,
+    "found": 4
+   },
+   "after": {
+    "hits": 1,
+    "found": 4
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 6670913724,
+   "covered": false,
+   "leads": 30,
+   "added": 0,
+   "before": {
+    "hits": 2,
+    "found": 2
+   },
+   "after": {
+    "hits": 2,
+    "found": 2
+   }
+  },
+  {
+   "style": "midwest emo",
+   "playlist": 16133683083,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
+   "before": {
+    "hits": 2,
+    "found": 5
+   },
+   "after": {
+    "hits": 2,
+    "found": 5
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 15446314381,
+   "covered": true,
+   "leads": 30,
+   "added": 6,
+   "before": {
+    "hits": 5,
+    "found": 7
+   },
+   "after": {
+    "hits": 6,
+    "found": 8
+   }
+  },
+  {
+   "style": "jazz",
+   "playlist": 14764102983,
+   "covered": false,
+   "leads": 29,
+   "added": 0,
+   "before": {
+    "hits": 0,
+    "found": 1
+   },
+   "after": {
+    "hits": 0,
+    "found": 1
+   }
+  },
+  {
+   "style": "indie rock",
+   "playlist": 15782797021,
+   "covered": true,
+   "leads": 30,
+   "added": 5,
    "before": {
     "hits": 1,
     "found": 1
