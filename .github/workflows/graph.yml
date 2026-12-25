@@ -1,0 +1,116 @@
+# Builds the knowledge graph from the MusicBrainz and Discogs downloads, then runs the hidden-song test.
+# Runs only when this file changes on the knowledge-graph branch, and saves results only to that branch.
+name: Knowledge graph
+on:
+  push:
+    branches: [knowledge-graph]
+    paths: [".github/workflows/graph.yml"]
+permissions:
+  contents: read
+concurrency: knowledge-graph
+env:
+  AGENT: "CrateGraph/1.0 (https://github.com/logankramer032007-blip/crate)"
+  MB: https://data.metabrainz.org/pub/musicbrainz/data/fullexport
+  DISCOGS: https://discogs-data-dumps.s3-us-west-2.amazonaws.com
+jobs:
+  musicbrainz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - id: saved
+        uses: actions/cache@v4
+        with: { path: work, key: musicbrainz-v1 }
+      - if: steps.saved.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          df -h . | cat
+          sudo apt-get install -y -q lbzip2 >/dev/null; pip install -q numpy scipy
+          D=$(curl -fsSA "$AGENT" $MB/LATEST); echo "MusicBrainz $D"; mkdir -p work
+          for f in mbdump.tar.bz2 mbdump-derived.tar.bz2; do
+            curl -fsSA "$AGENT" --retry 8 --retry-all-errors -C - -o $f $MB/$D/$f; ls -lh $f
+          done
+          curl -fsSA "$AGENT" $MB/$D/SHA256SUMS | grep -E ' \*?mbdump(-derived)?\.tar\.bz2$' | sha256sum -c
+          lbzip2 -dc mbdump.tar.bz2 | python graph/build.py extract --mbdump - --work work
+          mv mbdump-derived.tar.bz2 work/; echo "$D" > work/musicbrainz.txt; du -sh work
+  discogs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+      - id: saved
+        uses: actions/cache@v4
+        with: { path: work, key: discogs-v1 }
+      - if: steps.saved.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          df -h . | cat
+          pip install -q numpy scipy; mkdir -p work
+          for y in $(date +%Y) $(($(date +%Y) - 1)); do
+            K=$(curl -fsSA "$AGENT" "$DISCOGS/?prefix=data/$y/&max-keys=1000" | grep -oE "data/$y/discogs_[0-9]+_releases\.xml\.gz" | sort | tail -1 || true)
+            [ -n "$K" ] && break
+          done
+          echo "Discogs $K"; [ -n "$K" ]
+          curl -fsSA "$AGENT" --retry 8 --retry-all-errors -C - -o releases.xml.gz "$DISCOGS/$K"; ls -lh releases.xml.gz
+          python graph/build.py extract --discogs releases.xml.gz --work work
+          echo "$K" > work/discogs.txt; du -sh work
+  build:
+    needs: [musicbrainz, discogs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with: { path: work, key: discogs-v1, fail-on-cache-miss: true }
+      - uses: actions/cache/restore@v4
+        with: { path: work, key: musicbrainz-v1, fail-on-cache-miss: true }
+      - run: |
+          pip install -q numpy scipy
+          /usr/bin/time -v python graph/build.py build --work work --out kg --seeds graph/seeds.txt --max-artists 20000 2> >(grep -vE '^\s+(Average|Page|Sign|Sock|Swaps|File|Vol|Invol|Major|Minor)' >&2)
+          python - <<'P'
+          import json, sys
+          sys.path.insert(0, "graph")
+          from build import primary, shard_of
+          for n in open("graph/seeds.txt").read().splitlines()[1:]:
+              a = json.load(open(f"kg/{shard_of(primary(n))}.json")).get(primary(n))
+              print(f"\n{n}:", a and a["s"]); [print("  ", *r) for r in (a["r"][:12] if a else [])]
+          P
+      - uses: actions/upload-artifact@v4
+        with: { name: kg, path: kg, retention-days: 14 }
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/cache/restore@v4
+        with: { path: work, key: musicbrainz-v1, fail-on-cache-miss: true }
+      - uses: actions/download-artifact@v4
+        with: { name: kg, path: kg }
+      - run: |
+          sudo apt-get install -y -q ffmpeg >/dev/null
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" scipy onnxruntime "transformers==4.46.3" huggingface_hub
+          python graph/evaluate.py --graph kg --work work --tags work/mbdump-derived.tar.bz2 --playlists 120 --out results.json
+      - uses: actions/upload-artifact@v4
+        with: { name: results, path: results.json, retention-days: 14 }
+  save:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: knowledge-graph }
+      - uses: actions/download-artifact@v4
+        with: { name: results, path: graph }
+      - run: rm -rf kg
+      - uses: actions/download-artifact@v4
+        with: { name: kg, path: kg }
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kg graph/results.json
+          git diff --cached --quiet || { git commit -qm "Knowledge graph data and hidden-song results"; git push origin HEAD:knowledge-graph; }

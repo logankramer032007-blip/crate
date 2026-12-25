@@ -26,8 +26,10 @@ Needs Python with numpy and scipy, and the two downloads.
 
 ## Test
 
-`python graph/evaluate.py --graph kg/` is the hidden-song test: does the graph bring back more of the artists
+`python graph/evaluate.py` is the hidden-song test: does the graph bring back more of the artists
 people put in the same playlist? Publish `kg/` only if it says "better", or "no clear difference" with faster searches.
-It also needs ffmpeg, onnxruntime, transformers and huggingface_hub.
+It also needs ffmpeg, onnxruntime, torch, transformers and huggingface_hub.
+
+`.github/workflows/graph.yml` does all of this on GitHub, on the `knowledge-graph` branch only.
 
 `tests/graph_test.py` and `tests/graph_browser.py` check the code on invented data. They say nothing about quality.

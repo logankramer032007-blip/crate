@@ -1,6 +1,6 @@
 """Does the graph find more songs people actually put together? The hidden-song test.
 
-  python graph/evaluate.py --graph kg/ --playlists 120 --out graph/results.json
+  python graph/evaluate.py --graph kg/ --work work/ --tags mbdump-derived.tar.bz2 --playlists 120 --out graph/results.json
 
 Takes public playlists made by people, gives each search one song, and hides the rest. Then it compares how
 many of the hidden artists reach the top 15, with and without the graph. Both arms use the same sound model,
@@ -15,6 +15,7 @@ import json
 import random
 import re
 import subprocess
+import tarfile
 import time
 import urllib.parse
 import urllib.request
@@ -22,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from build import norm, primary, shard_of
+from build import norm, primary, rows, shard_of, text
 
 TOP = 15
 GRAPH_CLEAR = 0.3     # these mirror app.js
@@ -93,8 +94,44 @@ def compare(cases, seed=0):
             "verdict": "better" if low > 0 else "worse" if high < 0 else "no clear difference"}
 
 
+class Artists:
+    """MusicBrainz ids and tags by artist name, as mbArtist() reads them. Uses the downloads rather than
+    thousands of requests. Where a name is shared, the artist with the most releases wins."""
+
+    def __init__(self, work, tags):
+        wanted, words = {}, {}
+        with tarfile.open(tags) as tar:
+            for m in tar:
+                t = m.name.rsplit("/", 1)[-1]
+                if t == "artist_tag":
+                    for r in rows(tar.extractfile(m)):
+                        if int(r[2]) > 0:
+                            wanted.setdefault(int(r[0]), []).append((int(r[1]), int(r[2])))
+                elif t == "tag":
+                    words = {int(r[0]): text(r[1]).lower() for r in rows(tar.extractfile(m))}
+        if not wanted or not words:
+            raise SystemExit("No artist tags in the MusicBrainz download. Its format may have changed.")
+        credit, release = np.load(work / "artist_credit_name.npy"), np.load(work / "release.npy")
+        used = np.bincount(release[:, 1], minlength=credit[:, 0].max() + 1)
+        output = np.bincount(credit[:, 1], weights=used[credit[:, 0]])
+        self.known, best = {}, {}
+        for line in open(work / "artist.tsv"):
+            i, gid, name, _ = line.rstrip("\n").split("\t")
+            i, key = int(i), primary(name)
+            n = output[i] if i < len(output) else 0
+            if not key or best.get(key, -1) >= n:
+                continue
+            best[key] = n
+            top = sorted(((words[t], c) for t, c in wanted.get(i, []) if not JUNK.search(words[t])), key=lambda t: (-t[1], t[0]))[:8]
+            self.known[key] = gid, {t: c / top[0][1] for t, c in top}
+
+    def __call__(self, name):
+        return self.known.get(primary(name), (None, {}))
+
+
 class Web:
-    last = {}
+    def __init__(self, artist=None):
+        self.last, self.top, self.artist = {}, {}, artist
 
     def get(self, url, wait=0.12):
         host = urllib.parse.urlsplit(url).netloc
@@ -117,7 +154,12 @@ class Web:
             return {}
 
     def deezer(self, path, **q):
-        return self.json(f"https://api.deezer.com/{path}?{urllib.parse.urlencode(q)}").get("data", [])
+        for _ in range(6):
+            got = self.json(f"https://api.deezer.com/{path}?{urllib.parse.urlencode(q)}")
+            if got.get("error", {}).get("code") != 4:
+                break
+            time.sleep(6)  # asked too fast
+        return got.get("data", [])
 
     def playlists(self, want, rng):
         out, per = [], want // len(QUERIES) + 1
@@ -136,26 +178,15 @@ class Web:
                 start = rng.choice([t for t in tracks if primary(t["artist"]["name"])])
                 out.append({"style": q, "id": p["id"], "seed": start, "hidden": sorted(set(artists) - {primary(start["artist"]["name"])})})
                 got += 1
+        rng.shuffle(out)  # so stopping early still covers every style
         return out[:want]
 
     def songs(self, name):
-        hits = self.deezer("search/artist", q=name, limit=5)
-        a = next((a for a in hits if primary(a["name"]) == primary(name)), None)
-        return [t for t in self.deezer(f"artist/{a['id']}/top", limit=SONGS_EACH) if t.get("preview")] if a else []
-
-    known = {}
-
-    def artist(self, name):
-        """MusicBrainz id and tags, as mbArtist() reads them."""
         key = primary(name)
-        if key not in self.known:
-            q = urllib.parse.quote(f'artist:"{name}"')
-            hits = self.json(f"https://musicbrainz.org/ws/2/artist/?query={q}&fmt=json&limit=5", 1.1).get("artists", [])
-            a = next((a for a in hits if primary(a["name"]) == key), {})
-            tags = sorted(((t["name"].lower(), t.get("count") or 1) for t in a.get("tags", [])), key=lambda t: -t[1])
-            tags = [t for t in tags if t[1] > 0 and not JUNK.search(t[0])][:8]
-            self.known[key] = a.get("id"), {t: c / tags[0][1] for t, c in tags}
-        return self.known[key]
+        if key not in self.top:
+            a = next((a for a in self.deezer("search/artist", q=name, limit=5) if primary(a["name"]) == key), None)
+            self.top[key] = [t for t in self.deezer(f"artist/{a['id']}/top", limit=SONGS_EACH) if t.get("preview")] if a else []
+        return self.top[key]
 
     def listeners(self, name):
         mbid = self.artist(name)[0]
@@ -236,13 +267,20 @@ def run_case(case, kg, web, ears):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--graph", type=Path, default=Path("kg"))
+    ap.add_argument("--work", type=Path, required=True)
+    ap.add_argument("--tags", required=True)
+    ap.add_argument("--minutes", type=float, default=300, help="stop starting new playlists after this long")
     ap.add_argument("--playlists", type=int, default=120)
     ap.add_argument("--out", type=Path, default=Path("graph/results.json"))
     a = ap.parse_args()
-    web = Web()
+    began = time.time()
+    web = Web(Artists(a.work, a.tags))
     ears = Ears(web)
     cases = []
     for n, case in enumerate(web.playlists(a.playlists, random.Random(7)), 1):
+        if time.time() - began > a.minutes * 60:
+            print("Out of time, scoring what's done")
+            break
         got = run_case(case, a.graph, web, ears)
         if got:
             cases.append(got)

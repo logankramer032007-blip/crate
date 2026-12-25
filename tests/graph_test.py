@@ -148,6 +148,12 @@ with tempfile.TemporaryDirectory() as tmp:
     near = {"neo soul": {"contemporary r b": 0.5}}
     assert evaluate.genre_match({"neo soul": 1}, {"contemporary r&b": 1}) == 0
     assert abs(evaluate.genre_match({"neo soul": 1}, {"contemporary r&b": 1}, near) - 0.3) < 1e-9
+    with tarfile.open(tmp / "tags.tar.bz2", "w:bz2") as tar:
+        for t, body in (("artist_tag", b"100\t1\t4\tx\n100\t2\t2\tx\n100\t3\t9\tx\n"), ("tag", b"1\tNeo Soul\t1\n2\trock\t1\n3\tseen live\t1\n")):
+            info = tarfile.TarInfo(f"mbdump/{t}")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    assert evaluate.Artists(tmp / "work", tmp / "tags.tar.bz2")("Act 0 0") == ("gid-100", {"neo soul": 1, "rock": 0.5})
     same = {**got, "after": got["before"]}
     assert evaluate.compare([same] * 5)["verdict"] == "no clear difference"
 print("Graph tests passed")
