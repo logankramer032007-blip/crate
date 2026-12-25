@@ -13,6 +13,7 @@ HELPER = "https://crate-spotify.logankramer032007.workers.dev/"
 FILES = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "application/javascript",
+    **{f"js/{p.name}": "application/javascript" for p in (ROOT / "js").glob("*.js")},
     "worker.js": "application/javascript",
     "llm-worker.js": "application/javascript",
     "design.css": "text/css",

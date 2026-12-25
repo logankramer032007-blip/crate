@@ -55,7 +55,7 @@ with sync_playwright() as pw:
     def route(r):
         if not r.request.url.startswith(origin):
             return r.abort()
-        name = r.request.url.split("?")[0].split("/")[-1] or "index.html"
+        name = r.request.url.split("?")[0].removeprefix(origin).lstrip("/") or "index.html"
         if name == "app.js":
             return r.fulfill(content_type="application/javascript", body=(root/name).read_text()+hooks)
         if (root/name).is_file():

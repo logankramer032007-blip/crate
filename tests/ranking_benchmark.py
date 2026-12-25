@@ -4,6 +4,7 @@ python tests/ranking_benchmark.py [baseline-commit]
 Excludes audio inference, network and rendering. No listening data is used.
 """
 
+import mimetypes
 import shutil
 import statistics
 import subprocess
@@ -43,18 +44,20 @@ window.benchmark = () => {
 """
 
 
-def measure(browser, app):
+def measure(browser, read):
+    """read(name) returns one of the site's files as bytes, or None."""
     page = browser.new_page(service_workers="block")
 
     def route(r):
         if not r.request.url.startswith("http://localhost:3000/"):
             return r.abort()
-        name = r.request.url.split("?")[0].split("/")[-1] or "index.html"
+        name = r.request.url.split("?")[0].removeprefix("http://localhost:3000/") or "index.html"
+        body = read(name)
+        if body is None:
+            return r.abort()
         if name == "app.js":
-            return r.fulfill(content_type="application/javascript", body=app + BENCH)
-        if Path(name).is_file():
-            return r.fulfill(path=name)
-        return r.abort()
+            body += BENCH.encode()
+        return r.fulfill(content_type=mimetypes.guess_type(name)[0], body=body)
 
     page.route("**/*", route)
     page.goto("http://localhost:3000/")
@@ -67,9 +70,12 @@ def measure(browser, app):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
     if len(sys.argv) > 1:
-        baseline = subprocess.check_output(["git", "show", "--end-of-options", sys.argv[1] + ":app.js"])
+        def old(name):
+            got = subprocess.run(["git", "show", "--end-of-options", f"{sys.argv[1]}:{name}"], capture_output=True)
+            return got.stdout if got.returncode == 0 else None
+
         print("Baseline", sys.argv[1])
-        measure(browser, baseline.decode())
+        measure(browser, old)
     print("Working tree")
-    measure(browser, Path("app.js").read_text())
+    measure(browser, lambda name: Path(name).read_bytes() if Path(name).is_file() else None)
     browser.close()

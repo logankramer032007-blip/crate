@@ -2,8 +2,8 @@
 // Crate's own files: network first, so a new version shows up right away; the saved copy is only for offline.
 // The pinned AI library (Transformers.js and its ONNX runtime) never changes at a given version: cache first.
 // The models themselves are already saved by Transformers.js in its own cache, so they aren't stored twice.
-const SHELL = "crate-shell-v4", LIBS = "crate-libs-v1";
-const CORE = ["./", "index.html", "app.js", "learning.js", "phone-traits.json", "dna.js", "design.css", "worker.js", "llm-worker.js", "fallback.svg", "sleeve.webp", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
+const SHELL = "crate-shell-v5", LIBS = "crate-libs-v1";
+const CORE = ["./", "index.html", "app.js", "js/tools.js", "js/library.js", "js/sound.js", "js/catalog.js", "js/breakdowns.js", "js/taste.js", "js/history.js", "js/ranking.js", "js/finding.js", "js/search.js", "js/results.js", "js/player.js", "js/playlists.js", "js/extras.js", "learning.js", "phone-traits.json", "dna.js", "design.css", "worker.js", "llm-worker.js", "fallback.svg", "sleeve.webp", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(CORE)).catch(() => {}).then(() => self.skipWaiting()));
 });

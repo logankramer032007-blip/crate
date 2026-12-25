@@ -140,7 +140,7 @@ with sync_playwright() as pw:
         if u.startswith("https://media.example/"):
             return r.fulfill(content_type="audio/wav", body=audio.getvalue())
         if u.startswith("http://localhost:3000/"):
-            name = u.split("?")[0].split("/")[-1] or "index.html"
+            name = u.split("?")[0].removeprefix("http://localhost:3000/") or "index.html"
             if (root / name).is_file():
                 return r.fulfill(path=str(root / name))
         r.abort()

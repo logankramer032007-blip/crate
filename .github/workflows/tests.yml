@@ -22,7 +22,9 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Check the JavaScript parses
         run: |
-          for f in app.js worker.js llm-worker.js sw.js spotify-helper.js; do cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || exit 1; done
+          for f in js/*.js app.js worker.js llm-worker.js sw.js spotify-helper.js; do cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || exit 1; done
+      - name: Check every file is loaded
+        run: python tests/files.py
       - name: Run the browser tests
         run: |
           set -o pipefail
