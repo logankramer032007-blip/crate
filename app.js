@@ -1319,7 +1319,10 @@ function genreSim(seedTags, candTags) {
     if (cand.has(t)) hit += ws * Math.min(1, 0.4 + cand.get(t));
     else {
       const head = t.split(" ").at(-1);
-      if (candTags.some(([c]) => c !== t && c.split(" ").at(-1) === head && !GENERIC_TAG.has(c))) hit += ws * 0.3;
+      const family = candTags.some(([c]) => c !== t && c.split(" ").at(-1) === head && !GENERIC_TAG.has(c)) ? 0.3 : 0;
+      // Neighboring genres with nothing in common by name, like neo soul and contemporary R&B.
+      const near = Math.max(0, ...candTags.map(([c]) => 0.6 * (globalThis.CrateGraph?.nearGenre(norm(t), norm(c)) || 0)));
+      hit += ws * Math.max(family, near);
     }
   }
   return total ? Math.min(1, hit / total) : null;
@@ -1883,21 +1886,21 @@ function tuneAxis(x, t, begin, mid) {
   return Math.max(-2, Math.min(2, (avg(t.ui) - avg(t.di)) / 2));
 }
 const medianBegin = (groups) => {
-  const ys = groups.map((g) => mbCache[g.key]?.begin).filter(Boolean).sort((a, b) => a - b);
+  const ys = groups.map((g) => mbCache[g.key]?.begin || g.graph?.begin).filter(Boolean).sort((a, b) => a - b);
   return ys.length ? ys[Math.floor(ys.length / 2)] : 1995;
 };
 function tuneBonus(g, tune, scale) {
   if (!tune || !g.songs[0]) return 0;
   let b = 0;
-  for (const t of TUNE) if (tune[t.k]) b += tune[t.k] * tuneAxis(g.songs[0], t, mbCache[g.key]?.begin, tune.mid ?? 1995);
+  for (const t of TUNE) if (tune[t.k]) b += tune[t.k] * tuneAxis(g.songs[0], t, mbCache[g.key]?.begin || g.graph?.begin, tune.mid ?? 1995);
   return scale * 0.5 * b;
 }
 // How an artist ranks: their sound match, plus every boost (genre, producer, listeners, tuning, your taste),
 // minus a little for each time you've already been shown them.
 function rankOf(g, desc, scale, tune = desc?.tune) {
-  // These signals are correlated. A common genre, producer and audience
+  // These signals are correlated. A common genre, producer, audience and place in the graph
   // should not collectively outweigh a much closer audio match.
-  const context = (g.adj || 0) + scale * ((g.producer ? 0.3 : 0) + 0.4 * (g.listeners?.strength || 0));
+  const context = (g.adj || 0) + scale * ((g.producer ? 0.3 : 0) + 0.4 * (g.listeners?.strength || 0) + 0.35 * (g.graph?.strength || 0));
   return g.score + Math.min(0.65 * scale, context)
     + tuneBonus(g, tune, scale)
     - (g.isNew ? scale * 0.35 * Math.max(0, Math.min(3, (shownBefore[g.key] || 0) - (!paused && taste.liked[g.key] ? 1 : 0))) : 0);
@@ -2147,10 +2150,10 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   if (desc) desc.tune = tune;
   const rank = (g) => rankOf(g, desc, scorer.scale, tune);
   const groups = keys.filter((k) => !taste.banned.includes(k)).map((k) => groupFor(k, scorer, exclude, recent)).filter(Boolean)
-    .map((g) => ({ ...g, isNew: !mine.has(g.key), producer: desc?.producers?.get(g.key) || null, listeners: desc?.listeners?.get(g.key) || null }));
+    .map((g) => ({ ...g, isNew: !mine.has(g.key), producer: desc?.producers?.get(g.key) || null, listeners: desc?.listeners?.get(g.key) || null, graph: desc?.graph?.get(g.key) || null }));
   if (tune) tune.mid = medianBegin(groups);
   groups.sort((a, b) => rank(b) - rank(a));
-  const vouched = (g) => g.producer || (g.listeners && g.listeners.strength >= 0.15);
+  const vouched = (g) => g.producer || g.listeners?.strength >= 0.15 || g.graph?.strength >= GRAPH_CLEAR;
   let fresh = groups.filter((g) => g.isNew);
   // Drop artists that clash with the description, as long as enough others are left.
   if (desc && !desc.focus?.length) {
@@ -2183,6 +2186,16 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
     for (const g of fresh) {
       if (passed.length >= ARTISTS_WANTED + 4 || checked.length >= CHECK) break;
       check(job);
+      // The graph already knows how these two artists' styles compare, so there's nothing to wait for.
+      if (g.graph?.strength >= GRAPH_CLEAR && g.graph.style != null) {
+        g.genre = g.graph.style;
+        g.begin = g.graph.begin || null;
+        g.era = g.begin && desc.year ? Math.abs(g.begin - desc.year) : null;
+        g.unknown = false;
+        g.adj = Math.max(0, scorer.scale * bonus(g));
+        checked.push(g); passed.push(g);
+        continue;
+      }
       if (!mbCache[g.key]) { k++; status(`Checking what kind of music each match is (${k})…`); }
       const info = await mbArtist(g.name);
       g.genre = genreSim(desc.tags, info.tags);
@@ -2596,10 +2609,11 @@ async function discoverByListeners(seedNames, job, lvl, max = 10 - sourceShift()
     check(job);
     k++;
     status(`Seeing what people who play ${name} also play (${k} of ${seeds.length})…`);
-    const info = await mbArtist(name, false, true);
+    // The graph already holds this id; asking MusicBrainz means waiting in its one-a-second line.
+    const id = (await graphArtist(name))?.id || (await mbArtist(name, false, true)).id;
     check(job);
-    if (!info.id) continue;
-    const list = await lbSimilar(info.id);
+    if (!id) continue;
+    const list = await lbSimilar(id);
     check(job);
     for (const [n, x] of list || []) {
       const key = primaryArtist(n);
@@ -2627,6 +2641,37 @@ async function discoverByListeners(seedNames, job, lvl, max = 10 - sourceShift()
   }
   updateStat();
   return new Map([...links].map(([key, v]) => [key, { strength: Math.min(1, v.strength), seed: v.seed }]));
+}
+/* ---------- the knowledge graph: shared bandmates, producers, labels and styles ---------- */
+// Strong enough a link to vouch for an artist without checking their genre tags.
+const GRAPH_CLEAR = 0.3;
+const graphArtist = async (name) => { try { return await globalThis.CrateGraph?.artist(primaryArtist(name)); } catch { return null; } };
+// Listen to the artists closest to yours in the graph. Returns every link found, so artists reached
+// another way get credit for theirs too.
+async function discoverByGraph(seedNames, job, lvl, max = 6) {
+  const seeds = [...new Map(seedNames.filter(Boolean).map((n) => [primaryArtist(n), artistHead(n)])).values()].slice(0, 5);
+  let links;
+  try { links = await CrateGraph.related(seeds, primaryArtist); } catch { return new Map(); } // a bonus; never block the search on it
+  check(job);
+  for (const x of links.values()) x.strength = Math.min(1, x.strength);
+  const mine = myArtists(), have = songsByArtist();
+  let todo = [...links.entries()].filter(([key, x]) => x.strength >= GRAPH_CLEAR && !mine.has(key) && !have.has(key) && !taste.banned.includes(key))
+    .sort((a, b) => b[1].strength - a[1].strength).slice(0, 25);
+  if (lvl.max !== Infinity && todo.length) {
+    await lookupFans(todo.map(([, x]) => x.name));
+    check(job);
+    todo = todo.filter(([key]) => fitsLevel(key, lvl));
+  }
+  todo = todo.slice(0, max);
+  let n = 0;
+  for (const [, x] of todo) {
+    check(job);
+    n++;
+    status(`Same circles as ${x.seed}: listening to ${x.name} (${n} of ${todo.length})…`);
+    try { await listenToAll(await findArtistSongs(x.name, 2), job, { discovered: true, foundVia:"graph" }); } catch (e) { if (isCancel(e)) throw e; }
+  }
+  updateStat();
+  return links;
 }
 // Method 2: follow the vibe outward from the best new matches to the artists related to them.
 async function snowball(groups, job, lvl) {
@@ -2836,7 +2881,7 @@ async function findSongs(automatic) {
   finding = true; $("cancelFind").classList.remove("hidden");
   startProgress("findStatus", "find");
   let focus = [];
-  let prodLinks = null, prodCredits = [], lbLinks = null;
+  let prodLinks = null, prodCredits = [], lbLinks = null, graphLinks = null;
   clearTimeout(suggestTimer); suggestSeq++; $("suggest").classList.add("hidden"); // drop any late suggestions
   try {
     if (tab === "lib") {
@@ -2868,13 +2913,14 @@ async function findSongs(automatic) {
       // Shared producers, listener overlap and related artists don't depend on each other: look them up together.
       status("Finding related artists, shared producers and what fans also play…");
       const seedSongs = picked.map((id) => songs.get(id));
-      const [pr, lb] = await Promise.all([
+      const [pr, lb, kg] = await Promise.all([
         discoverByProducers(seedSongs, job, levelNow()),
         discoverByListeners(seedSongs.map((s) => s.artist), job, levelNow()),
+        discoverByGraph(seedSongs.map((s) => s.artist), job, levelNow()),
         discoverFrom([...new Set(seedSongs.map((s) => s.artist))], job, levelNow()),
       ]);
       ({ links: prodLinks, credits: prodCredits } = pr);
-      lbLinks = lb;
+      lbLinks = lb; graphLinks = kg;
     } else if (tab === "text" && !songs.size) {
       throw new Error("Add some artists in Library before searching by description.");
     } else if (tab === "file") {
@@ -2916,10 +2962,10 @@ async function findSongs(automatic) {
       let textEmb = null;
       try { status("Matching songs against the written description…"); textEmb = await textVector(sentence); } catch (e) { if (isCancel(e)) throw e; }
       check(job);
-      desc = { vecs, focus, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, tune: activeTune() };
+      desc = { vecs, focus, weights: withTaste(descWeights(descProfile, descTags.length > 0)), textEmb, tags: descTags, year: descYear, many: tab === "lib" && picked.length > 1, producers: prodLinks, listeners: lbLinks, graph: graphLinks, tune: activeTune() };
     }
     if (!desc && focus.length) {
-      desc = { vecs:await getTraitVecs(), focus, weights:[], tags:[], producers:prodLinks, listeners:lbLinks };
+      desc = { vecs:await getTraitVecs(), focus, weights:[], tags:[], producers:prodLinks, listeners:lbLinks, graph:graphLinks };
       check(job);
     }
     const spread = targets && blendMode === "each";
@@ -3077,7 +3123,7 @@ function renderResults(state, onlyGroup = null) {
       const e = x.s.emb, near = seeds.reduce((p, q) => (dot(q.emb, e) > dot(p.emb, e) ? q : p));
       closest = `Closest to "${near.title}".`;
     }
-    why.textContent = [closest, emphasized.length ? `You asked for ${listWords(emphasized)}.` : "", g.producer ? `Shares a producer with ${yours}: ${g.producer}.` : "", g.listeners?.strength >= 0.15 ? `People who play ${g.listeners.seed} also play them.` : "", shared.length ? `Also tagged ${listWords(shared)}.` : "", hits.length ? `Matches ${yourPoss} ${listWords(hits)}.` : ""].filter(Boolean).join(" ");
+    why.textContent = [closest, emphasized.length ? `You asked for ${listWords(emphasized)}.` : "", g.producer ? `Shares a producer with ${yours}: ${g.producer}.` : "", g.listeners?.strength >= 0.15 ? `People who play ${g.listeners.seed} also play them.` : "", !g.producer && g.graph?.strength >= GRAPH_CLEAR ? CrateGraph.reason(g.graph) : "", shared.length ? `Also tagged ${listWords(shared)}.` : "", hits.length ? `Matches ${yourPoss} ${listWords(hits)}.` : ""].filter(Boolean).join(" ");
     if (g.exploring) why.textContent += " A different sound among close matches.";
     if (x.adjustment > 0.06) why.textContent += " Your feedback on similar searches helped this pick.";
     if (!why.textContent) why.classList.add("hidden");
@@ -3918,7 +3964,7 @@ function plRow(x, i, state, onPlaylist) {
   else {
     const theirs = new Set((mbCache[x.g.key]?.tags || []).map(([tg]) => tg));
     const shared = nameTags((state.desc?.tags || []).filter(([tg]) => theirs.has(tg)), 2);
-    why.textContent = `Fits next to ${listWords(near2.map((s) => `"${s.title}"`))}${x.g.producer ? ` · same producer as your playlist (${x.g.producer})` : ""}${x.g.listeners?.strength >= 0.15 ? ` · played by fans of ${x.g.listeners.seed}` : ""}${shared.length ? ` · also tagged ${listWords(shared)}` : ""}${x.g.genre != null && x.g.genre < 0.1 && !shared.length ? " · different style, similar sound" : ""}.`;
+    why.textContent = `Fits next to ${listWords(near2.map((s) => `"${s.title}"`))}${x.g.producer ? ` · same producer as your playlist (${x.g.producer})` : ""}${x.g.listeners?.strength >= 0.15 ? ` · played by fans of ${x.g.listeners.seed}` : ""}${!x.g.producer && x.g.graph?.strength >= GRAPH_CLEAR ? ` · ${CrateGraph.reason(x.g.graph, false)}` : ""}${shared.length ? ` · also tagged ${listWords(shared)}` : ""}${x.g.genre != null && x.g.genre < 0.1 && !shared.length ? " · different style, similar sound" : ""}.`;
   }
   if (x.adjustment > 0.06) why.textContent += " Your feedback on similar searches helped this pick.";
   txt.append(t, a, why, linkRow(searchLinks(x.s), "links small"), artistButton(key, artistHead(x.s.artist)));
@@ -4108,9 +4154,10 @@ async function findForPlaylist(state, job) {
   const top = state.d.topArtists.slice(0, 4).map(([a]) => a);
   // Producers: one song from each of the playlist's main artists.
   const prodSeeds = state.d.topArtists.slice(0, 5).map(([a]) => state.d.list.find((s) => artistHead(s.artist) === a)).filter(Boolean);
-  const [pr,lb] = await Promise.all([
+  const [pr,lb,kg] = await Promise.all([
     discoverByProducers(prodSeeds,job,lvl),
     discoverByListeners(state.d.topArtists.slice(0,5).map(([a]) => a),job,lvl),
+    discoverByGraph(state.d.topArtists.slice(0,5).map(([a]) => a),job,lvl),
     discoverFrom(top,job,lvl,6,1)
   ]);
   check(job);
@@ -4122,7 +4169,7 @@ async function findForPlaylist(state, job) {
   let textEmb = null;
   try { plStatus("Matching songs against the playlist's description…"); textEmb = await textVector(sentence); } catch (e) { if (isCancel(e)) throw e; }
   check(job);
-  state.desc = { vecs, weights: withTaste(descWeights(state.d.profile, state.d.tags.length > 0)), textEmb, tags: state.d.tags, year: null, many: true, producers: pr.links, listeners: lb, tune: activeTune() };
+  state.desc = { vecs, weights: withTaste(descWeights(state.d.profile, state.d.tags.length > 0)), textEmb, tags: state.d.tags, year: null, many: true, producers: pr.links, listeners: lb, graph: kg, tune: activeTune() };
   const pick = () => pickArtists(state.target, state.exclude, state.seedKeys, lvl, state.desc, state.skip, PL_SHOW, state.targets, job);
   let r = await pick();
   check(job);
@@ -4433,6 +4480,8 @@ async function runFeedback(kind) {
       if (liked.length) {
         const more = await discoverByListeners(dirArtists, job, lvl, 6); check(job);
         desc.listeners = new Map([...(desc.listeners || []), ...more]);
+        const linked = await discoverByGraph(dirArtists, job, lvl, 4); check(job);
+        desc.graph = new Map([...(desc.graph || []), ...linked]);
       }
     }
     const n = kind === "search" ? DISCOVER_N : PL_SHOW;

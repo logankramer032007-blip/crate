@@ -1,0 +1,14 @@
+# Artists the first version of the graph grows outward from. One per line.
+anjeli
+Snoh Aalegra
+Clara La San
+Rosie Lowe
+Mariah the Scientist
+Dylan Allura
+American Football
+Christie Front Drive
+Sunny Day Real Estate
+Pinegrove
+The Promise Ring
+Misfire
+Hubble

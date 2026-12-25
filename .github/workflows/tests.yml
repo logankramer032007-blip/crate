@@ -18,11 +18,11 @@ jobs:
           python-version: "3.12"
       - name: Install Playwright and Chromium
         run: |
-          pip install playwright
+          pip install playwright numpy scipy
           python -m playwright install --with-deps chromium
       - name: Check the JavaScript parses
         run: |
-          for f in app.js worker.js llm-worker.js sw.js spotify-helper.js; do cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || exit 1; done
+          for f in app.js graph.js worker.js llm-worker.js sw.js spotify-helper.js; do cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || exit 1; done
       - name: Run the browser tests
         run: |
           set -o pipefail
@@ -32,3 +32,7 @@ jobs:
             echo "::error title=Browser tests failed::$msg"
             exit 1
           }
+      - name: Run the knowledge graph tests
+        run: |
+          python tests/graph_test.py
+          python tests/graph_browser.py
