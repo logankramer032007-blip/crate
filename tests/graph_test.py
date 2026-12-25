@@ -123,6 +123,15 @@ with tempfile.TemporaryDirectory() as tmp:
     run("build", "--out", tmp / "again")
     assert all((kg / p.name).read_bytes() == p.read_bytes() for p in (tmp / "again").glob("*.json"))
 
+    # Without Discogs there are no styles, but the other links still work.
+    (tmp / "work/styles.json").rename(tmp / "styles.json")
+    run("build", "--out", tmp / "plain")
+    plain = {k: v for p in (tmp / "plain").glob("[0-9]*.json") for k, v in json.loads(p.read_text()).items()}
+    assert plain["act 0 0"]["s"] == [] and plain["act 0 0"]["r"][0][2] is None
+    assert json.loads((tmp / "plain/index.json").read_text())["genres"] == {}
+    inside = [scene_of.get(by_name[r[0]]) == 0 for r in plain["act 0 0"]["r"][:10] if by_name[r[0]] in scene_of]
+    assert sum(inside) / len(inside) > 0.9, inside
+
     # The site reads the same files the same way.
     subprocess.run(["node", str(root / "tests/graph.cjs"), str(kg)], check=True)
 

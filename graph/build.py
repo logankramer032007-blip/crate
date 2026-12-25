@@ -421,7 +421,7 @@ def build(work, out, seeds, limit):
     for n in range(SHARDS):
         dump(f"{n}.json", shards.get(n, {}))
     dump("index.json", {"v": 1, "artists": len(ids), "genres": related_styles(styles),
-                        "sources": "MusicBrainz core data and Discogs data dumps, both CC0"})
+                        "sources": "MusicBrainz core data" + (" and Discogs data dumps, both CC0" if styles else ", CC0")})
     size = sum(p.stat().st_size for p in out.glob("*.json"))
     print(f"Saved {len(ids):,} artists in {size / 1e6:.1f} MB, about {size / SHARDS / 1000:.0f} KB per lookup.")
 
