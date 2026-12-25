@@ -403,7 +403,7 @@ async def choose(net, want, rng):
             seen.update({p["id"], who})
             t = rng.choice([t for t in tracks if primary(t["artist"]["name"])])
             song = {"id": t["id"], "title": t["title"], "artist": {"name": t["artist"]["name"]}, "album": {"title": t["album"]["title"]}}
-            # Every third playlist of each style is locked: never used while making changes.
+            # Two of each eight playlists are locked: never used while making changes.
             out.append({"id": p["id"], "style": style, "locked": got % 3 == 2, "song": song,
                         "hidden": sorted(artists - {primary(t["artist"]["name"])})})
             got += 1

@@ -14,7 +14,7 @@ of the ranking to keep in step.
 
 ## Rules that keep it honest
 
-- **A third of the playlists are locked.** Try ideas on the open ones as often as you like. Run `--locked` once,
+- **A quarter of the playlists are locked.** Try ideas on the open ones as often as you like. Run `--locked` once,
   at the end, to check that a gain is real. Tuning against the locked ones ruins them.
 - "Better" or "worse" means chance alone is unlikely to explain the gap. Try ten ideas and one may still get
   lucky, which is what the locked playlists are for.
