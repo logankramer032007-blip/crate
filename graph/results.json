@@ -1,0 +1,235 @@
+{
+ "all": {
+  "before": {
+   "hits": 2.533333333333333,
+   "found": 4.2
+  },
+  "after": {
+   "hits": 2.2666666666666666,
+   "found": 4.266666666666667
+  },
+  "playlists": 15,
+  "covered": 1.0,
+  "gain": -0.26666666666666666,
+  "range": [
+   -0.6666666666666666,
+   0.06666666666666667
+  ],
+  "verdict": "no clear difference"
+ },
+ "starting artist in graph": {
+  "before": {
+   "hits": 2.533333333333333,
+   "found": 4.2
+  },
+  "after": {
+   "hits": 2.2666666666666666,
+   "found": 4.266666666666667
+  },
+  "playlists": 15,
+  "covered": 1.0,
+  "gain": -0.26666666666666666,
+  "range": [
+   -0.6666666666666666,
+   0.06666666666666667
+  ],
+  "verdict": "no clear difference"
+ },
+ "cases": [
+  {
+   "style": "alternative r&b",
+   "playlist": 9340324442,
+   "covered": true,
+   "before": {
+    "hits": 2,
+    "found": 2
+   },
+   "after": {
+    "hits": 2,
+    "found": 2
+   }
+  },
+  {
+   "style": "metal",
+   "playlist": 7803254082,
+   "covered": true,
+   "before": {
+    "hits": 3,
+    "found": 6
+   },
+   "after": {
+    "hits": 2,
+    "found": 6
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 15452151881,
+   "covered": true,
+   "before": {
+    "hits": 1,
+    "found": 2
+   },
+   "after": {
+    "hits": 1,
+    "found": 2
+   }
+  },
+  {
+   "style": "sad r&b",
+   "playlist": 16113547463,
+   "covered": true,
+   "before": {
+    "hits": 2,
+    "found": 2
+   },
+   "after": {
+    "hits": 2,
+    "found": 2
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 955338625,
+   "covered": true,
+   "before": {
+    "hits": 4,
+    "found": 9
+   },
+   "after": {
+    "hits": 4,
+    "found": 9
+   }
+  },
+  {
+   "style": "alternative r&b",
+   "playlist": 15974245023,
+   "covered": true,
+   "before": {
+    "hits": 5,
+    "found": 6
+   },
+   "after": {
+    "hits": 5,
+    "found": 6
+   }
+  },
+  {
+   "style": "house",
+   "playlist": 16119647983,
+   "covered": true,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  },
+  {
+   "style": "shoegaze",
+   "playlist": 15318717203,
+   "covered": true,
+   "before": {
+    "hits": 0,
+    "found": 0
+   },
+   "after": {
+    "hits": 0,
+    "found": 0
+   }
+  },
+  {
+   "style": "r&b chill",
+   "playlist": 16036179983,
+   "covered": true,
+   "before": {
+    "hits": 4,
+    "found": 9
+   },
+   "after": {
+    "hits": 2,
+    "found": 9
+   }
+  },
+  {
+   "style": "hip hop",
+   "playlist": 15582978623,
+   "covered": true,
+   "before": {
+    "hits": 3,
+    "found": 6
+   },
+   "after": {
+    "hits": 3,
+    "found": 6
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 15323614683,
+   "covered": true,
+   "before": {
+    "hits": 5,
+    "found": 7
+   },
+   "after": {
+    "hits": 4,
+    "found": 7
+   }
+  },
+  {
+   "style": "late night r&b",
+   "playlist": 15100378143,
+   "covered": true,
+   "before": {
+    "hits": 2,
+    "found": 6
+   },
+   "after": {
+    "hits": 2,
+    "found": 6
+   }
+  },
+  {
+   "style": "late night r&b",
+   "playlist": 13202752763,
+   "covered": true,
+   "before": {
+    "hits": 3,
+    "found": 3
+   },
+   "after": {
+    "hits": 2,
+    "found": 4
+   }
+  },
+  {
+   "style": "late night r&b",
+   "playlist": 16034160843,
+   "covered": true,
+   "before": {
+    "hits": 2,
+    "found": 3
+   },
+   "after": {
+    "hits": 3,
+    "found": 3
+   }
+  },
+  {
+   "style": "emo",
+   "playlist": 15657006943,
+   "covered": true,
+   "before": {
+    "hits": 1,
+    "found": 1
+   },
+   "after": {
+    "hits": 1,
+    "found": 1
+   }
+  }
+ ]
+}
