@@ -11,7 +11,7 @@ concurrency: knowledge-graph
 env:
   AGENT: "CrateGraph/1.0 (https://github.com/logankramer032007-blip/crate)"
   MB: https://data.metabrainz.org/pub/musicbrainz/data/fullexport
-  DISCOGS: https://discogs-data-dumps.s3-us-west-2.amazonaws.com
+  DISCOGS: https://data.discogs.com/
 jobs:
   musicbrainz:
     runs-on: ubuntu-latest
@@ -47,11 +47,11 @@ jobs:
           df -h . | cat
           pip install -q numpy scipy; mkdir -p work
           for y in $(date +%Y) $(($(date +%Y) - 1)); do
-            K=$(curl -fsSA "$AGENT" "$DISCOGS/?prefix=data/$y/&max-keys=1000" | grep -oE "data/$y/discogs_[0-9]+_releases\.xml\.gz" | sort | tail -1 || true)
+            K=$(curl -fsSA "$AGENT" "$DISCOGS?prefix=data%2F$y%2F" | grep -oE "discogs_[0-9]+_releases\.xml\.gz" | sort | tail -1 || true)
             [ -n "$K" ] && break
           done
           echo "Discogs $K"; [ -n "$K" ]
-          curl -fsSA "$AGENT" --retry 8 --retry-all-errors -C - -o releases.xml.gz "$DISCOGS/$K"; ls -lh releases.xml.gz
+          curl -fsSA "$AGENT" --retry 8 --retry-all-errors -C - -o releases.xml.gz "$DISCOGS?download=data%2F$y%2F$K"; ls -lh releases.xml.gz; gzip -t releases.xml.gz
           python graph/build.py extract --discogs releases.xml.gz --work work
           echo "$K" > work/discogs.txt; du -sh work
   build:
