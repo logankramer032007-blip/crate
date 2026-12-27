@@ -1,5 +1,7 @@
 # Crate 2 launchpad
 
+[Master specification](MASTER.md) · [Required sections by role](SECTIONS.md) · [Local launcher](LOCAL-START.md)
+
 [Dashboard](AGENT_STATUS.md) · [Plan](PROJECT_PLAN.md) · [Contracts](INTERFACES.md) · [Tasks](TASKS.md) · [Open issues](ISSUES.md)
 
 Use one active writer per role. Paste one line into each separate GitHub-connected Work Mode chat, or assign these roles in batches in one session. Start lead first. Then audio, catalog and providers. Graph, taste, UI and performance can start with fixtures. Ranking integrates approved interfaces. QA reviews each phase. Return to lead for review after each batch.
@@ -62,4 +64,9 @@ Use GitHub repo logankramer032007-blip/crate. Read coordination/prompts/provider
 
 ```text
 Use GitHub repo logankramer032007-blip/crate. Read coordination/prompts/qa.md from branch crate2/integration. Take the qa assignment, follow its instructions, implement and test the next increment, then report the branch, commit and remaining blockers. Do not publish to production.
+```
+### [Independent review](prompts/review.md)
+
+```text
+Use GitHub repo logankramer032007-blip/crate. Read coordination/prompts/review.md from crate2/integration. Follow its read-only assignment and report findings to the lead.
 ```

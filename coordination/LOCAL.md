@@ -2,11 +2,15 @@
 
 Run only in a dedicated checkout of crate2/integration. This is the local shared-checkout protocol. The branch-specific commit and status instructions in coordination/prompts are for separate chats only. For this run use their Assignment sections and the rules here instead.
 
+## Specification
+
+Read [MASTER.md](MASTER.md) in full and [SECTIONS.md](SECTIONS.md). Give every worker its mapped sections and shared requirements explicitly, including on resume. Ask workers to identify their sections and remaining gaps. Preserve existing assignments and completed work. The table defines first increments only. Continue against the master specification in section 22 order until all feasible work is verified. Follow the reporting rules in SECTIONS.md.
+
 ## Lead
 
 Read coordination/PROJECT_PLAN.md, INTERFACES.md, ISSUES.md and current source. Preserve the completed audio, catalog, QA and integration baseline. Check existing status and code before scheduling. Never reset or discard work. Keep main, deployment, production data and paid services untouched. No external music downloads or new credentials.
 
-Start ten subagents in parallel in the same workspace, one per row below. Give each its role, exclusive path, the Assignment from coordination/prompts/<role>.md where available, and these constraints. Run independent tasks on synthetic fixtures immediately. Do not wait for a previous role before issuing the other assignments. Report which agents actually started and any capacity limit. Queue any refused launches without duplicating active work.
+For a new run start ten subagents in parallel in the same workspace, one per row below. On resume reuse existing workers and fill only missing roles. Give each its role, exclusive path, the Assignment from coordination/prompts/<role>.md where available, and these constraints. Run independent tasks on synthetic fixtures immediately. Do not wait for a previous role before issuing the other assignments. Report which agents actually started and any capacity limit. Queue any refused launches without duplicating active work.
 
 |Role|Exclusive writable path|First increment|
 |---|---|---|

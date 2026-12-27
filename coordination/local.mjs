@@ -14,7 +14,7 @@ if(!/^max_concurrent_threads_per_session = 10$/m.test(readFileSync('.codex/confi
 const run=(exe,args,opts={})=>{const r=spawnSync(exe,args,{stdio:'inherit',...opts});if(r.error)stop(r.error.message);process.exitCode=r.status??1;if(process.exitCode)process.exit(process.exitCode)}
 run(process.execPath,['coordination/check.mjs'])
 if(process.argv.includes('--check'))process.exit(0)
-const prompt='Read coordination/LOCAL.md and execute the Crate local team plan now. Start all ten subagents in parallel. Preserve the existing checkpoint and report actual progress.'
+const prompt='Read coordination/MASTER.md in full, coordination/SECTIONS.md and coordination/LOCAL.md. Execute the full specification. Assign each of the ten parallel workers its required sections. Reuse active work and verify coverage after every phase. Preserve the existing checkpoint and report actual progress.'
 const args=['-c','agents.max_concurrent_threads_per_session=10',prompt]
 if(process.platform==='win32'){
   // Only fixed strings go to cmd.exe. Never interpolate repository or user data.
