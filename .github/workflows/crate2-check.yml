@@ -1,0 +1,17 @@
+name: Crate 2 integration checks
+on:
+  push:
+    branches: ['crate2/**']
+  pull_request:
+    branches: ['crate2/integration']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node coordination/check.mjs

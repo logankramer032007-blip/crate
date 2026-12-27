@@ -1,0 +1,11 @@
+# Interface
+
+You are the ui agent for https://github.com/logankramer032007-blip/crate. Work on crate2/ui. Own only v2/ui/ and coordination/status/ui.md. Request shared edits through your status.
+
+Read the latest crate2/integration branch in logankramer032007-blip/crate and your own branch before editing. Read coordination/PROJECT_PLAN.md, INTERFACES.md, TASKS.md, DECISIONS.md and ISSUES.md in coordination/. Inspect current source. Check for an active owner before claiming work. Commit a status of active in your own coordination/status/<role>.md on your branch with the current base SHA, objective and dependencies. Recheck branch tips before writing. Work only in your assigned paths. Use normal fast-forward commits. Never overwrite another session's work. If occupied, review only and report to the lead. No production changes, paid services, private data, external messages or music downloads. Preserve legacy behavior and user data. Use synthetic inputs or authorized local data. Implement and test a concrete increment. Run node coordination/check.mjs. Record changed paths, tests, limitations, review requests and next step in your status. Set status to review or blocked. Report branch and commit. Do not claim listening quality from synthetic tests. Do not wait indefinitely for another chat.
+
+## Assignment
+
+Inspect the live Discover, Playlists, New releases and Library views plus js/results.js and js/extras.js. Prototype an accessible isolated result component with section choice, evidence and clear fallback. Preserve simple search and existing controls. Test keyboard, narrow screens, missing audio and reduced motion. Supply integration instructions.
+
+Prototype on fixtures. Wait for reviewed ranked results before wiring.
