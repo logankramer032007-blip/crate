@@ -198,42 +198,56 @@ function pasteInfo() {
   else { const n = text.split(/\r?\n/).filter((l) => l.trim()).length; el.textContent = n ? `${n} song${n === 1 ? "" : "s"} to look up.` : ""; }
 }
 /* finding each playlist song and listening to it */
+// Is this catalog song plausibly the one on the playlist? Allows remaster notes, extra artists and a name in another script.
+function sameEnough(it, c) {
+  const share = (a, b) => {
+    const x = new Set(a.split(" ")), y = new Set(b.split(" "));
+    return !!a && !!b && [...x].filter((w) => y.has(w)).length >= Math.min(x.size, y.size) / 2;
+  };
+  const bare = (t) => bareTitle(t) || norm(t), names = (n) => norm(n).replace(/\b(the|and|feat|ft)\b/g, " ").replace(/ +/g, " ").trim() || norm(n);
+  const title = bare(it.title) === bare(c.title) || share(bare(it.title), bare(c.title));
+  return title && (!it.artist || norm(it.artist) === norm(c.artist) || share(names(it.artist), names(c.artist)) ||
+    (bare(it.title) === bare(c.title) && !latinKey(it.artist) !== !latinKey(c.artist)));
+}
 async function resolveTrack(it) {
   if (it.sp) return resolveSpotify(it.sp);
   const known = it.title && it.artist ? songByKey(it) : null;
   if (known) return known;
-  const tries = it.title && it.artist ? [`artist:"${it.artist}" track:"${it.title}"`, `${it.title} ${it.artist}`] : [it.q];
+  const tries = it.title && it.artist ? [`artist:"${it.artist}" track:"${it.title}"`, `${it.title} ${it.artist}`] : [it.q || it.title];
   for (const q of tries) {
     try {
       const r = await jsonp(`https://api.deezer.com/search/track?q=${encodeURIComponent(q)}&limit=5&output=jsonp`);
       const list = (r.data || []).filter((t) => t.preview);
-      const hit = (it.title && list.find((t) => songKey(fromDeezer(t)) === songKey(it))) || list[0];
+      const hit = (it.title && list.find((t) => songKey(fromDeezer(t)) === songKey(it))) || list.find((t) => !it.title || sameEnough(it, fromDeezer(t)));
       if (hit) return fromDeezer(hit);
     } catch {}
   }
   try {
     const r = await jsonp(`https://itunes.apple.com/search?entity=song&limit=3&term=${encodeURIComponent(it.q || `${it.title} ${it.artist}`)}`);
-    const a = (r.results || []).find((x) => x.previewUrl);
+    const a = (r.results || []).find((x) => x.previewUrl && (!it.title || sameEnough(it, fromApple(x))));
     if (a) return fromApple(a);
   } catch {}
   return null;
 }
+const DEEZER_MAX = 400;
 async function deezerPlaylist(url) {
   const id = (url.match(/playlist\/(\d+)/) || [])[1];
   if (!id) throw new Error("That doesn't look like a Deezer playlist link. It should look like deezer.com/playlist/1234567.");
   const info = await jsonp(`https://api.deezer.com/playlist/${id}?output=jsonp`);
   if (info.error) throw new Error("Deezer couldn't open that playlist. Make sure it's public.");
   const tracks = [];
-  for (let index = 0; index < 400; index += 100) {
+  let more = false;
+  for (let index = 0; index < DEEZER_MAX; index += 100) {
     const page = await jsonp(`https://api.deezer.com/playlist/${id}/tracks?limit=100&index=${index}&output=jsonp`);
     tracks.push(...(page.data || []));
-    if (!page.next) break;
+    more = !!page.next;
+    if (!more) break;
   }
-  return { name: info.title || "Deezer playlist", tracks };
+  return { name: info.title || "Deezer playlist", tracks, more };
 }
 
 async function loadPlaylist(job) {
-  let name = "Your playlist", items = [], direct = null, source = plTab;
+  let name = "Your playlist", items = [], direct = null, source = plTab, more = false;
   if (plTab === "link") {
     const url = checkPlaylistLink($("plLink").value);
     if (spotifyIds(url).length && !spotifyListOnly(url)) { ({ items } = parsePlaylist(url)); name = "Spotify songs"; }
@@ -259,7 +273,7 @@ async function loadPlaylist(job) {
     if (!items.length) {
       plStatus("Opening the Deezer playlist…");
       const d = await deezerPlaylist(url);
-      name = d.name; direct = d.tracks.filter((t) => t.preview);
+      name = d.name; more = d.more; direct = d.tracks.filter((t) => t.preview);
     }
   } else if (plTab === "file") {
     const f = $("plFile").files[0];
@@ -314,7 +328,7 @@ async function loadPlaylist(job) {
   const allKeys = direct ? direct.map((t) => songKey(fromDeezer(t))) : items.filter((it) => it.title).map((it) => songKey({ title: it.title, artist: it.artist || "" }));
   const allQs = direct ? [] : items.filter((it) => it.q).map((it) => norm(it.q));
   allKeys.push(...resolvedKeys);
-  playlist = { name, ids, missed, total, source, key: plInputKey(), allKeys, allQs };
+  playlist = { name, ids, missed, more, total, source, key: plInputKey(), allKeys, allQs };
   savePlaylist();
   refreshSessions().catch(sessionError);
   return playlist;
@@ -339,7 +353,7 @@ async function describePlaylist(pl, job) {
     check(job);
     k++;
     plStatus(`Reading the playlist's genres (${k} of ${Math.min(6, topArtists.length)})…`);
-    const info = await mbArtist(a);
+    const info = await orCancel(mbArtist(a), job);
     for (const [t, x] of info.tags) tagW.set(t, (tagW.get(t) || 0) + x * c);
   }
   const mx = Math.max(1, ...tagW.values());
@@ -354,7 +368,7 @@ function renderPlaylistSummary(pl, d) {
   const genres = nameTags(d.tags, 5);
   const mood = strongest(p, "mood", 3), vox = strongest(p, "vocals", 2), inst = strongest(p, "instruments", 3), prod = strongest(p, "production", 2), energy = strongest(p, "energy", 1);
   const lines = [
-    ["Songs", pl.missed.length ? `Listened to ${pl.ids.length} of the ${pl.ids.length + pl.missed.length} songs; couldn't find ${pl.missed.length} on Apple Music or Deezer.` : `Listened to all ${pl.ids.length} song${pl.ids.length === 1 ? "" : "s"}.`],
+    ["Songs", (pl.missed.length ? `Listened to ${pl.ids.length} of the ${pl.ids.length + pl.missed.length} songs; couldn't find ${pl.missed.length} on Apple Music or Deezer.` : `Listened to all ${pl.ids.length} song${pl.ids.length === 1 ? "" : "s"}.`) + (pl.more ? ` This playlist is longer: Crate reads the first ${DEEZER_MAX} songs.` : "")],
     ["Most played artists", listWords(d.topArtists.slice(0, 5).map(([a, c]) => (c > 1 ? `${a} (${c})` : a)))],
     ["Style", genres.length ? `${cap(listWords(genres))} (genre tags from MusicBrainz listeners).` : "Genre tags weren't available for these artists."],
     ["Mood", `${cap(listWords(mood.map((x) => x.w)))}, with ${energy[0].w} energy overall.`],

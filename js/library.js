@@ -29,7 +29,9 @@ const saveSong = (s) => { songs.set(s.id, s); libVersion++; return tx("readwrite
 let keyIndex = null, keyIndexAt = -1;
 function songByKey(c) {
   if (keyIndexAt !== libVersion) { keyIndex = new Map(); for (const s of songs.values()) if (!keyIndex.has(songKey(s))) keyIndex.set(songKey(s), s); keyIndexAt = libVersion; }
-  return keyIndex.get(songKey(c)) || null;
+  const key = songKey(c), hit = keyIndex.get(key) || null;
+  // A title or artist made only of symbols has no key of its own. Then only the exact same names count.
+  return hit && /^\||\|$/.test(key) && (hit.title !== c.title || hit.artist !== c.artist) ? null : hit;
 }
 async function loadAll() {
   if (!dbh) return;
@@ -68,7 +70,7 @@ $("addArtists").addEventListener("click", async () => {
   adding = true; stopFlag = false;
   $("addArtists").disabled = true; $("stopAdd").classList.remove("hidden");
   $("addLog").textContent = "";
-  let added = 0, corsHit = false;
+  let added = 0, drops = 0, noDownloads = false;
   try {
     for (const name of names) {
       if (stopFlag) break;
@@ -79,9 +81,15 @@ $("addArtists").addEventListener("click", async () => {
       log(`${list[0].artist}: listening to ${list.length} songs…`);
       for (const r of list) {
         if (stopFlag) break;
-        if (songs.has(r.id)) continue;
+        const have = songs.get(r.id);
+        if (have) {
+          // Crate found this one by itself earlier. Now it's one of yours.
+          if (have.discovered) { await saveSong({ ...have, discovered: false }); updateStat(); }
+          continue;
+        }
         try {
           const res = await fetch(r.previewUrl);
+          drops = 0;
           if (!res.ok) throw new Error(`preview unavailable (${res.status})`);
           const emb = await embedAudio(await res.arrayBuffer(), true);
           await saveSong({ ...r, emb });
@@ -89,18 +97,19 @@ $("addArtists").addEventListener("click", async () => {
           updateStat();
         } catch (e) {
           if (stopFlag) break;
-          if (e instanceof TypeError && !corsHit) {
-            corsHit = true;
-            log("This browser blocked downloading Apple's previews. You can still add your own music files below.", true);
-            stopFlag = true;
-          } else if (!(e instanceof TypeError)) log(`  ${r.title}: ${e.message}`, true);
+          const dropped = e instanceof TypeError;
+          log(`  ${r.title}: ${dropped ? "couldn't download the preview" : e.message}`, true);
+          if (dropped && ++drops === 3) {
+            noDownloads = stopFlag = true;
+            log("Three previews in a row couldn't be downloaded. Check your connection, or add your own music files below.", true);
+          }
         }
       }
     }
   } finally {
     adding = false;
     $("addArtists").disabled = false; $("stopAdd").classList.add("hidden");
-    log(stopFlag && !corsHit ? `Stopped. Kept the ${added} song${added === 1 ? "" : "s"} already added.` : `Done. Added ${added} song${added === 1 ? "" : "s"}.`);
+    log(stopFlag && !noDownloads ? `Stopped. Kept the ${added} song${added === 1 ? "" : "s"} already added.` : `Done. Added ${added} song${added === 1 ? "" : "s"}.`);
   }
 });
 $("stopAdd").addEventListener("click", () => {
@@ -119,7 +128,7 @@ $("ownFiles").addEventListener("change", async (e) => {
     const parts = base.split(/\s+-\s+/);
     // "Artist - Title" is the most common file naming pattern
     const [artist, title] = parts.length > 1 ? [parts[0], parts.slice(1).join(" - ")] : ["Unknown artist", base];
-    const id = `file:${norm(base)}:${f.size}`;
+    const id = `file:${latinKey(base)}:${f.size}`;
     if (songs.has(id)) continue;
     log(`Listening to ${base}…`);
     try {

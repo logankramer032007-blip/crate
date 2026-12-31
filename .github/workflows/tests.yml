@@ -25,6 +25,10 @@ jobs:
           for f in js/*.js app.js worker.js llm-worker.js sw.js spotify-helper.js; do cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || exit 1; done
       - name: Check every file is loaded
         run: python tests/files.py
+      - name: Check the Crate 2 trial
+        run: python tests/crate2.py
+      - name: Check the other app features
+        run: python tests/features.py
       - name: Run the browser tests
         run: |
           set -o pipefail

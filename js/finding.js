@@ -14,7 +14,8 @@ const levelNow = () => levelFor(underMax);
 let fans = {};
 try { fans = JSON.parse(localStorage.getItem("crate.fans")) || {}; } catch {}
 const saveFans = () => { try { localStorage.setItem("crate.fans", JSON.stringify(fans)); } catch {} };
-const noteFans = (name, n) => { if (Number.isFinite(n)) { fans[primaryArtist(name)] = n; } };
+// Several artists can share a name. Keep the biggest, so a well-known one never passes as small.
+const noteFans = (name, n) => { const k = primaryArtist(name); if (Number.isFinite(n) && !(fans[k] > n)) fans[k] = n; };
 async function lookupFans(names) {
   const missing = [...new Set(names)].filter((n) => !(primaryArtist(n) in fans)).slice(0, 25);
   await Promise.all(missing.map(async (name) => {
@@ -273,7 +274,7 @@ async function discoverByListeners(seedNames, job, lvl, max = 10 - sourceShift()
     check(job);
     k++;
     status(`Seeing what people who play ${name} also play (${k} of ${seeds.length})…`);
-    const info = await mbArtist(name, false, true);
+    const info = await orCancel(mbArtist(name, false, true), job);
     check(job);
     if (!info.id) continue;
     const list = await lbSimilar(info.id);

@@ -111,7 +111,7 @@ function pauseResume() {
 }
 function step(d) {
   const j = P.i + d;
-  if (j < 0 || j >= P.queue.length) { P.playing = false; paintButtons(); return; }
+  if (j < 0 || j >= P.queue.length) return; // nothing there: leave this song as it is
   playAt(j);
 }
 function playButton(song) {
@@ -155,7 +155,7 @@ if ("mediaSession" in navigator) {
   try {
     navigator.mediaSession.setActionHandler("nexttrack", () => step(1));
     navigator.mediaSession.setActionHandler("previoustrack", () => step(-1));
-    navigator.mediaSession.setActionHandler("play", pauseResume);
-    navigator.mediaSession.setActionHandler("pause", pauseResume);
+    navigator.mediaSession.setActionHandler("play", () => { if (!P.playing) pauseResume(); });
+    navigator.mediaSession.setActionHandler("pause", () => { if (P.playing) pauseResume(); });
   } catch {}
 }

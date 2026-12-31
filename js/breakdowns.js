@@ -77,7 +77,7 @@ const VOCAB_VERSION = "v1." + ALL_TRAITS.length;
 let traitVecs = null;
 let pendingTraits = null;
 function getTraitVecs() {
-  if (!pendingTraits) pendingTraits = loadTraitVecs().finally(() => { pendingTraits = null; });
+  if (!pendingTraits) pendingTraits = loadTraitVecs().then(projectLibrary).finally(() => { pendingTraits = null; });
   return pendingTraits;
 }
 async function loadTraitVecs() {
@@ -132,6 +132,17 @@ function traitProjection(emb, vecs) {
   const raw = Float64Array.from(vecs, tv => dot(emb, tv));
   projections.set(emb, {vecs, raw});
   return raw;
+}
+// Work out missing projections in short turns, so a big library doesn't freeze the page. traitStats then reads them.
+const breathe = () => new Promise((done) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); done(); }; c.port2.postMessage(0); });
+async function projectLibrary(vecs) {
+  let until = performance.now() + 12;
+  for (const s of songs.values()) {
+    if (projections.get(s.emb)?.vecs === vecs) continue;
+    traitProjection(s.emb, vecs);
+    if (performance.now() > until) { await breathe(); until = performance.now() + 12; }
+  }
+  return vecs;
 }
 function profileOf(emb, vecs, stats) {
   const raw = traitProjection(emb, vecs);

@@ -46,8 +46,12 @@ function vibeLabel(ids) {
   const ss = ids.map((id) => songs.get(id)).filter(Boolean);
   return ss.length === 1 ? `${ss[0].title} — ${artistHead(ss[0].artist)}` : ss.map((s) => s.title).join(" + ");
 }
+function searchBusy() {
+  if (finding) status("A search is already running. Cancel it first, or wait for it to finish.", true);
+  return finding;
+}
 function searchFrom(ids, lean = [], focus = []) {
-  if (finding) return status("A search is already running. Cancel it first, or wait for it to finish.", true);
+  if (searchBusy()) return;
   document.querySelector('[data-tab="lib"]').click();
   picked = ids.filter((id) => songs.has(id)).slice(0, MAX_PICKS);
   pickWeight.clear(); lean.forEach((id) => pickWeight.set(id, 2));
@@ -62,7 +66,7 @@ function searchFrom(ids, lean = [], focus = []) {
 // Dig from here: search again from a result, keeping a trail you can step back along.
 let digTrail = [];
 function digFrom(s) {
-  if (finding) return status("A search is already running. Cancel it first, or wait for it to finish.", true);
+  if (searchBusy()) return;
   learnFrom(s,0.2,"search");
   if (picked.length) digTrail = [...digTrail, { ids: [...picked], focus:[...focusTraits], lean: picked.filter((id) => pickWeight.get(id) > 1) }].slice(-8);
   searchFrom([s.id]);
@@ -75,7 +79,7 @@ function renderTrail() {
   digTrail.forEach((step, i) => {
     const b = document.createElement("button"); b.className = "crumb"; b.textContent = vibeLabel(step.ids);
     b.setAttribute("aria-label", `Go back to ${vibeLabel(step.ids)}`);
-    b.onclick = () => { const st = digTrail[i]; digTrail = digTrail.slice(0, i); searchFrom(st.ids, st.lean, st.focus); };
+    b.onclick = () => { if (searchBusy()) return; const st = digTrail[i]; digTrail = digTrail.slice(0, i); searchFrom(st.ids, st.lean, st.focus); };
     box.append(b, Object.assign(document.createElement("span"), { className: "arrow", textContent: "→" }));
   });
   const now = document.createElement("span"); now.className = "crumb now"; now.textContent = picked.length ? vibeLabel(picked) : "…"; box.append(now);
@@ -94,7 +98,7 @@ function renderVibes() {
     const s0 = songs.get(v.ids[0]);
     if (s0?.artwork) { const img = new Image(); img.src = s0.artwork; img.alt = ""; b.append(img); }
     b.append(vibeLabel(v.ids) + (v.ids.length > 1 ? ` (${v.ids.length})` : ""));
-    b.onclick = () => { digTrail = []; searchFrom(v.ids, v.w || [], v.focus); };
+    b.onclick = () => { if (searchBusy()) return; digTrail = []; searchFrom(v.ids, v.w || [], v.focus); };
     box.append(b);
   }
 }
@@ -397,7 +401,7 @@ async function findSongs(automatic) {
       const typed = $("libSearch").value.trim();
       if (typed && picked.length < MAX_PICKS) {
         const q = norm(typed);
-        const hit = [...songs.values()].find((s) => norm(`${s.title} ${s.artist}`) === q || norm(s.title) === q);
+        const hit = q && [...songs.values()].find((s) => norm(`${s.title} ${s.artist}`) === q || norm(s.title) === q);
         if (hit) { if (!picked.includes(hit.id)) picked.push(hit.id); renderPicked(); $("libSearch").value = ""; }
         else await addFromSearch(typed, job);
         check(job);
@@ -408,7 +412,7 @@ async function findSongs(automatic) {
       picked.forEach((id) => exclude.add(id));
       status(picked.length > 1 ? "Reading your songs closely…" : "Reading your song closely…");
       try {
-        const bs = await Promise.all(picked.map((id) => describeSong(id)));
+        const bs = await orCancel(Promise.all(picked.map((id) => describeSong(id))), job);
         descProfile = blendProfiles(bs.flatMap((b,i) => Array(pickWeight.get(picked[i]) || 1).fill(b.profile)));
         descTags = mergeTags(bs.map((b) => b.tags || []).filter((t) => t.length));
         const ys = bs.map((b) => b.year).filter(Boolean);
