@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Crate · Sound search</title>
+<link rel="icon" href="../../icons/icon-192.png">
+<link rel="stylesheet" href="./sound.css">
+<script type="module" src="./sound.mjs"></script>
+</head>
+<body data-page="sound">
+<svg hidden aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M7 5.5h3.6v13H7zm6.4 0H17v13h-3.6z"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 10v4m4.5-7v10M12 4v16m4.5-13v10M21 10v4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>
+<header><div class="wrap top">
+  <a class="brand" href="../../" aria-label="Crate home"><svg width="36" height="34" viewBox="0 0 38 36" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-width="4" d="M4 15V9h30v6M9 6V3h20v3"/><path fill="currentColor" d="M1 16h36l-3 18H4z"/><rect x="12" y="20" width="14" height="4" rx="2" fill="#111116"/></svg>Crate</a>
+  <span class="tag">Sound search</span>
+</div></header>
+<main class="wrap">
+  <div class="hero">
+    <div class="copy"><h1>Match the <em>sound.</em></h1>
+    <p>Pick one of your songs. Crate finds the ones that sound closest to it.</p></div>
+    <div class="artwork" aria-hidden="true"><div class="disc"></div><img src="../../sleeve.webp" alt="" width="200" height="200"></div>
+  </div>
+  <p id="live" class="unseen" role="status"></p>
+  <p id="offline" class="notice" hidden>You’re offline. Matching the songs you already added still works. Adding songs may need a connection.</p>
+  <div id="notice" class="notice" hidden><p id="noticeText"></p><button type="button" id="noticeClose">Dismiss</button></div>
+
+  <section class="panel" id="library" aria-labelledby="libraryHeading" aria-busy="true">
+    <div class="row"><h2 id="libraryHeading" tabindex="-1">Your songs</h2><span class="hint" id="count"></span></div>
+    <p id="intro">Opening your library…</p>
+    <button type="button" id="retry" hidden>Try again</button>
+    <div id="browse" hidden>
+      <div id="filterBox"><label for="filter">Find one of your songs</label>
+      <input type="search" id="filter" placeholder="Title or artist" autocomplete="off"></div>
+      <ul id="songs" class="songs"></ul>
+      <button type="button" id="moreSongs" hidden>Show more songs</button>
+    </div>
+    <details id="adding" hidden><summary>Add songs</summary>
+      <label class="check"><input type="checkbox" id="consent"><span>I have permission to analyze and play the songs I add, and to save measurements of their sound on this device.</span></label>
+      <div id="kept" class="notice" hidden><p>Nothing new can be added. Measurements of songs you already added are still saved on this device.</p><button type="button" id="deleteKept" class="danger">Delete everything</button></div>
+      <label class="upload" id="upload"><span>Choose audio files</span><input type="file" id="files" accept="audio/*" multiple disabled aria-describedby="limits"></label>
+      <p class="hint" id="limits">Files named “Artist - Title” are labeled for you. Your audio is never uploaded.</p>
+    </details>
+    <div id="working" hidden>
+      <div class="row"><span id="step"></span><button type="button" id="cancel">Cancel</button></div>
+      <progress id="bar" max="1" value="0" aria-labelledby="step"></progress>
+    </div>
+    <div id="problems" hidden><p id="problemsText"></p><ul id="errors"></ul></div>
+    <details id="manage" hidden><summary>Manage library</summary>
+      <p class="hint" id="coverage"></p>
+      <div class="actions">
+        <button type="button" id="edit" aria-pressed="false">Choose songs to delete</button>
+        <button type="button" id="export">Save a backup</button>
+        <label class="file"><span>Restore a backup</span><input type="file" id="import" accept=".json,application/json"></label>
+        <button type="button" id="clear" class="danger">Delete everything</button>
+      </div>
+      <p class="hint">Crate keeps measurements of each song, not the audio. A backup holds those measurements and your saved picks.</p>
+    </details>
+  </section>
+
+  <section id="matches" hidden aria-labelledby="matchesHeading">
+    <h2 id="matchesHeading" tabindex="-1"></h2>
+    <p id="matchesText" class="hint"></p>
+    <ul id="notes" class="notice" hidden></ul>
+    <details id="refine" class="panel"><summary><span>Refine</span><span class="summary" id="refineSummary"></span></summary>
+      <fieldset id="focus"><legend>What should match most?</legend>
+        <div class="chips">
+          <label><input type="radio" name="focus" value="closest" checked><span>Overall sound</span></label>
+          <label><input type="radio" name="focus" value="rhythm"><span>Similar rhythm</span></label>
+          <label><input type="radio" name="focus" value="harmony"><span>Similar notes and harmony</span></label>
+          <label><input type="radio" name="focus" value="energy"><span>Similar energy</span></label>
+        </div>
+        <p class="hint" id="focusHint"></p>
+      </fieldset>
+      <div id="partBox"><label for="part">Match one part of the song</label>
+        <div class="partrow"><select id="part"></select><button type="button" id="hearPart">Listen</button></div>
+        <p class="hint" id="partHint" hidden>A blend always uses whole songs.</p></div>
+      <fieldset id="blend" hidden><legend>Blend with other songs</legend>
+        <ul id="blendList" class="songs" hidden></ul>
+        <div class="partrow" id="blendAdd"><select id="blendSong" aria-label="Song to blend in" aria-describedby="blendHint"></select><button type="button" id="blendButton">Add</button></div>
+        <p class="hint" id="blendHint"></p>
+        <div class="chips" id="strategy" role="radiogroup" aria-label="How to blend" hidden>
+          <label><input type="radio" name="strategy" value="blend" checked><span>One combined sound</span></label>
+          <label><input type="radio" name="strategy" value="each"><span>Some for each song</span></label>
+        </div>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="closer"><span>Only the closest matches</span></label>
+      <label class="check"><input type="checkbox" id="others"><span>Different artists</span></label>
+      <div class="row" id="ratings" hidden><span id="ratingsText"></span><button type="button" id="forget">Clear ratings</button></div>
+    </details>
+    <div id="rated" class="notice" hidden><p id="ratedText"></p><button type="button" id="undo">Undo</button></div>
+    <ol id="results"></ol>
+    <button type="button" id="moreResults" hidden>Show more matches</button>
+  </section>
+
+  <details class="panel" id="saved" hidden><summary><span>Saved picks</span><span class="summary" id="savedCount"></span></summary>
+    <ul id="picks" class="songs"></ul>
+    <button type="button" id="picksText">Save list as text</button>
+  </details>
+  <noscript><p class="notice">Turn on JavaScript to use sound search.</p></noscript>
+</main>
+<section id="player" aria-label="Player" hidden><div class="wrap">
+  <div class="row"><strong id="now"></strong><button type="button" id="stop" class="round" aria-label="Close player"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <audio id="audio" controls></audio>
+  <div id="relink" hidden><p id="relinkText"></p>
+    <label class="upload"><span>Choose the file</span><input type="file" id="relinkFile" accept="audio/*" aria-describedby="relinkText"></label></div>
+  <p id="failure" role="alert"></p>
+</div></section>
+<dialog id="ask" aria-labelledby="askTitle" aria-describedby="askText">
+  <h2 id="askTitle"></h2><p id="askText"></p>
+  <div class="actions"><button type="button" id="askNo">Cancel</button><button type="button" id="askYes" class="primary"></button></div>
+</dialog>
+</body>
+</html>

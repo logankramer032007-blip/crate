@@ -18,6 +18,7 @@ No build step: `index.html` loads these files in order, and they all share one s
 | `js/player.js` | Playing previews |
 | `js/playlists.js` | Importing a playlist and finding songs that fit |
 | `js/extras.js` | Deep cuts, new releases, flowing playlist |
+| `js/crate2.js` | Crate 2 trial: a sound-only list to compare with the usual one. Does nothing unless the address has `?crate2` |
 | `app.js` | Starts Crate, after everything above |
 
 When changing any of them, raise the `?v=` number on all of them in `index.html`. A new file also goes in

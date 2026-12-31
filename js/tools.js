@@ -14,7 +14,9 @@ const MODEL_ID = "Xenova/larger_clap_music_and_speech";
 const SR = 48000, CHUNK = 480000; // the model listens to 10-second clips at 48 kHz
 
 /* ---------- small helpers ---------- */
-const norm = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+// latinKey: saved ratings, history and file ids use it, so what it returns for a given text must never change.
+// norm: the same, except that names with nothing in a-z or 0-9 (Japanese, Cyrillic, Arabic...) keep their own letters.
+const norm = (s = "") => latinKey(s) || (s.normalize("NFKC").toLowerCase().match(/(?:(?![\0-\u036F]|\p{Script=Latin})[\p{L}\p{N}]\p{M}*)+/gu) || []).join(" "), latinKey = (s = "") => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const searchLinks = (s) => {
   const q = encodeURIComponent(`${s.title} ${s.artist}`);
   return {

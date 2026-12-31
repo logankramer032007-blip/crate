@@ -14,7 +14,8 @@ try {
 } catch {}
 function recording(s) {
   const title = s.title.replace(/\s+[-–—]\s+(?:(?:19|20)\d\d\s+)?remaster(?:ed)?.*$/i, "");
-  const key = songKey({title, artist:s.artist});
+  // Saved with ratings and history, so built from the original keys (see latinKey).
+  const key = latinKey(title.replace(/\(.*?\)|\[.*?\]/g, "")) + "|" + latinKey(artistHead(s.artist));
   return key.startsWith("|") ? title.trim().toLowerCase() + key : key;
 }
 function hiddenTrack(s) {

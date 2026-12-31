@@ -60,6 +60,14 @@ function warmUp() {
 class Cancelled extends Error { constructor() { super("Cancelled"); this.cancelled = true; } }
 const isCancel = (e) => !!(e && e.cancelled);
 function check(job) { if (job && job.cancelled) throw new Cancelled(); }
+// Stop waiting as soon as the job is cancelled. The request itself may finish later and is still saved.
+function orCancel(promise, job) {
+  if (!job) return promise;
+  return new Promise((resolve, reject) => {
+    const timer = setInterval(() => { if (job.cancelled) { clearInterval(timer); reject(new Cancelled()); } }, 100);
+    promise.then(resolve, reject).finally(() => clearInterval(timer));
+  });
+}
 function resetAudioWorker() {
   if (worker) { worker.terminate(); worker = null; }
   for (const p of pending.values()) p.reject(new Cancelled());

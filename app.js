@@ -22,6 +22,8 @@ if (lite) {
   await loadAll();
   // Restore pre-upgrade dislikes across services when their metadata is available.
   taste.hidden ||= [];
+  // Liked artists with no Latin letters used to share one empty key.
+  if (taste.liked[""]) { taste.liked[primaryArtist(taste.liked[""])] ||= taste.liked[""]; delete taste.liked[""]; }
   for (const id of taste.passes) {
     const s = songs.get(id);
     if (s && !taste.hidden.some(t => t.key === recording(s))) {

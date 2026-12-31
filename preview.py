@@ -1,7 +1,8 @@
-"""Run python preview.py to serve Crate and its same-origin playlist endpoint."""
+"""Run python preview.py to serve Crate and its same-origin playlist endpoint. Add --lan to open it from a phone."""
 
 import json
 import re
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -10,16 +11,30 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 HELPER = "https://crate-spotify.logankramer032007.workers.dev/"
+LAN = "--lan" in sys.argv[1:]
 FILES = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "application/javascript",
     **{f"js/{p.name}": "application/javascript" for p in (ROOT / "js").glob("*.js")},
+    "learning.js": "application/javascript",
+    "dna.js": "application/javascript",
+    "sw.js": "application/javascript",
     "worker.js": "application/javascript",
     "llm-worker.js": "application/javascript",
     "design.css": "text/css",
     "fallback.svg": "image/svg+xml",
     "sleeve.webp": "image/webp",
     "library.json": "application/json",
+    "phone-traits.json": "application/json",
+    "manifest.webmanifest": "application/manifest+json",
+    **{f"icons/{p.name}": "image/png" for p in (ROOT / "icons").glob("*.png")},
+    # The Crate 2 trial (?crate2) loads these.
+    **{
+        p.relative_to(ROOT).as_posix(): kind
+        for ending, kind in (("mjs", "text/javascript"), ("html", "text/html; charset=utf-8"), ("css", "text/css"))
+        for p in (ROOT / "v2").rglob("*." + ending)
+        if not p.name.endswith(".test.mjs")
+    },
 }
 
 
@@ -57,6 +72,10 @@ class Preview(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        # Refuse other names for this address, so a web page can't reach the server by pointing its own domain here.
+        host = self.headers.get("Host", "").rsplit(":", 1)[0]
+        if host not in ("localhost", "127.0.0.1") and not (LAN and re.fullmatch(r"[\d.]+|[\w-]+\.local", host)):
+            return self.send_error(403)
         url = urlsplit(self.path)
         name = url.path.removeprefix("/") or "index.html"
         status = 200
@@ -89,4 +108,10 @@ class Preview(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 3000), Preview).serve_forever()
+    # Only this computer by default. --lan lets a phone on the same Wi-Fi open it too.
+    server = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", 3000), Preview)
+    print("Crate is at http://localhost:3000/" + (" and open to your Wi-Fi" if LAN else ""), flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

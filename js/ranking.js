@@ -92,8 +92,8 @@ function makeScorer(target, exclude, desc, targets = null) {
   const X = desc?.textEmb && spread(all.map(r => r.text));
   const V = desc?.avoid?.length && spread(all.map(r => r.avoid));
   for (const r of all) r.za = (r.sim - A.m) / A.sd;
-  const likes = !paused && localPreference(taste.likes, target, exclude, rows, true);
-  const passes = !paused && localPreference(taste.passes, target, exclude, rows, false);
+  const likes = paused ? null : localPreference(taste.likes, target, exclude, rows, true);
+  const passes = paused ? null : localPreference(taste.passes, target, exclude, rows, false);
   const model = !paused && journal.length && globalThis.CrateLearning
     ? CrateLearning.train(journal,target) : null;
   // Match each category against its strongest seed cues independently.
@@ -183,7 +183,7 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
   let shortBy = 0;
   if (lvl.max !== Infinity) {
     const names = fresh.slice(0, 50).map((g) => g.name);
-    for (let i = 0; i < names.length; i += 25) { await lookupFans(names.slice(i, i + 25)); check(job); }
+    for (let i = 0; i < names.length; i += 25) { await orCancel(lookupFans(names.slice(i, i + 25)), job); check(job); }
     const fit = fresh.filter((g) => fitsLevel(g.key, lvl));
     shortBy = Math.max(0, ARTISTS_WANTED - fit.length);
     // Not enough at this level yet: fill with the smallest of the rest, so there's still something to hear.
@@ -204,7 +204,8 @@ async function pickArtists(target, exclude, seedKeys, lvl = ANY, desc = null, sk
       if (passed.length >= ARTISTS_WANTED + 4 || checked.length >= CHECK) break;
       check(job);
       if (!mbCache[g.key]) { k++; status(`Checking what kind of music each match is (${k})…`); }
-      const info = await mbArtist(g.name);
+      const info = await orCancel(mbArtist(g.name), job);
+      check(job);
       g.genre = genreSim(desc.tags, info.tags);
       g.era = info.begin && desc.year ? Math.abs(info.begin - desc.year) : null;
       g.begin = info.begin || null;
